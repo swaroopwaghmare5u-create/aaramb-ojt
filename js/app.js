@@ -1,7 +1,7 @@
-import { getConfig, saveConfig, isDriveUrl, getDriveThumbnailUrl, getDriveViewUrl, hasValidFormUrl } from "./config.js?v=7";
-import { ICONS } from "./icons.js?v=7";
-import { API, isLiveMode, resetLocalDemoDB, hashPassword, backendVersionInfo } from "./api.js?v=7";
-import { openIndividualPdfReport, openGroupPdfReport } from "./pdfReport.js?v=7";
+import { getConfig, saveConfig, isDriveUrl, getDriveThumbnailUrl, getDriveViewUrl, hasValidFormUrl } from "./config.js?v=8";
+import { ICONS } from "./icons.js?v=8";
+import { API, isLiveMode, resetLocalDemoDB, hashPassword, backendVersionInfo } from "./api.js?v=8";
+import { openIndividualPdfReport, openGroupPdfReport } from "./pdfReport.js?v=8";
 
 const SESSION_KEY = "ojt_session_v2";
 const THEME_KEY = "ojt_theme_v1";
@@ -17,7 +17,8 @@ function getTheme() {
 function applyTheme(theme) {
   const t = theme === "light" ? "light" : "dark";
   document.documentElement.setAttribute("data-theme", t);
-  document.getElementById("meta-theme-color")?.setAttribute("content", t === "light" ? "#f4f6fa" : "#000000");
+  document.getElementById("meta-theme-color")?.setAttribute("content", t === "light" ? "#f5f6fa" : "#000000");
+  try { window.AarambNative?.setTheme?.(t); } catch {}
   try { localStorage.setItem(THEME_KEY, t); } catch {}
 }
 
@@ -292,13 +293,13 @@ function renderTopbar() {
 
     <div class="topbar-actions">
       ${showForm ? `
-        <a class="btn btn-sm topbar-form-btn" href="${esc(cfg.registrationFormUrl)}" target="_blank" rel="noopener">
+        <a class="dock-icon-btn topbar-form-btn" href="${esc(cfg.registrationFormUrl)}" target="_blank" rel="noopener" title="OJT Registration Form">
           ${ICONS.external} <span>OJT Form</span>
         </a>` : ""}
-      <button class="btn btn-sm btn-icon" id="btn-theme" title="Switch to ${theme === "light" ? "Dark" : "Light"} Mode" aria-label="Toggle theme">
+      <button class="dock-icon-btn" id="btn-theme" title="Switch to ${theme === "light" ? "Dark" : "Light"} Mode" aria-label="Toggle theme">
         ${theme === "light" ? ICONS.moon : ICONS.sun}
       </button>
-      <button class="btn btn-sm btn-icon" id="btn-sync" title="Refresh data" aria-label="Refresh">
+      <button class="dock-icon-btn" id="btn-sync" title="Refresh data" aria-label="Refresh">
         ${ICONS.refresh}
       </button>
       ${state.session ? `
@@ -306,7 +307,7 @@ function renderTopbar() {
           ${state.session.role === "admin" ? ICONS.shield : ICONS.user}
           ${state.session.role === "admin" ? "Admin" : esc(curStudent?.name || "Student")}
         </span>
-        <button class="btn btn-sm btn-icon btn-ghost" id="btn-signout" title="Sign Out" aria-label="Logout">
+        <button class="dock-icon-btn" id="btn-signout" title="Sign Out" aria-label="Logout">
           ${ICONS.logout}
         </button>
       ` : ""}
@@ -348,8 +349,9 @@ function renderBottomNav() {
       ["history", ICONS.clock, "History"]
     ];
     nav.innerHTML = items.map(([key, icon, label]) => `
-      <button class="bnav-btn ${state.studentTab === key ? "active" : ""}" data-bnav-s="${key}">
-        ${icon}<span>${label}</span>
+      <button class="fdock-item ${state.studentTab === key ? "active" : ""}" data-bnav-s="${key}" title="${label}">
+        <span class="fdock-icon">${icon}</span>
+        <span class="fdock-label">${label}</span>
       </button>`).join("");
     nav.querySelectorAll("[data-bnav-s]").forEach(b => {
       b.onclick = () => { state.studentTab = b.dataset.bnavS; render(); window.scrollTo({ top: 0, behavior: "smooth" }); };
@@ -368,9 +370,9 @@ function renderBottomNav() {
     ["settings", ICONS.settings, "Settings", 0]
   ];
   nav.innerHTML = items.map(([key, icon, label, badge]) => `
-    <button class="bnav-btn ${state.adminTab === key ? "active" : ""}" data-bnav-a="${key}">
-      <span class="bnav-icon">${icon}${badge ? `<i class="bnav-dot">${badge > 9 ? "9+" : badge}</i>` : ""}</span>
-      <span>${label}</span>
+    <button class="fdock-item ${state.adminTab === key ? "active" : ""}" data-bnav-a="${key}" title="${label}">
+      <span class="fdock-icon">${icon}${badge ? `<i class="fdock-dot">${badge > 9 ? "9+" : badge}</i>` : ""}</span>
+      <span class="fdock-label">${label}</span>
     </button>`).join("");
   nav.querySelectorAll("[data-bnav-a]").forEach(b => {
     b.onclick = () => { state.adminTab = b.dataset.bnavA; render(); window.scrollTo({ top: 0, behavior: "smooth" }); };
@@ -1085,26 +1087,26 @@ function renderAdminPortal(root) {
   const overdueTasks = state.db.tasks.filter(isOverdue).length;
 
   root.innerHTML = `
-    <section class="grid-4 stagger-in">
+    <section class="grid-4 stagger-in kpi-grid-minimal">
       <div class="kpi-card">
-        <div class="kpi-label">Registered Students</div>
+        <div class="kpi-label"><i class="kpi-dot dot-neutral"></i> Students</div>
         <div class="kpi-value">${state.db.students.length}</div>
-        <div class="kpi-sub">${state.db.students.filter(s => getStudentGroups(s.id).length === 0).length} unassigned to a group</div>
+        <div class="kpi-sub">${state.db.students.filter(s => getStudentGroups(s.id).length === 0).length} unassigned</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Today's Attendance</div>
-        <div class="kpi-value" style="color:var(--emerald);">${activeNow + completedToday}</div>
-        <div class="kpi-sub">${activeNow} active now · ${completedToday} checked out</div>
+        <div class="kpi-label"><i class="kpi-dot dot-emerald"></i> Present Today</div>
+        <div class="kpi-value">${activeNow + completedToday}</div>
+        <div class="kpi-sub">${activeNow} active · ${completedToday} done</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Groups & Tasks</div>
-        <div class="kpi-value" style="color:#a5b4fc;">${state.db.groups.length}</div>
-        <div class="kpi-sub">${completedTasks}/${state.db.tasks.length} done${overdueTasks ? ` · <span style="color:var(--rose);">${overdueTasks} overdue</span>` : ""}</div>
+        <div class="kpi-label"><i class="kpi-dot dot-accent"></i> Groups</div>
+        <div class="kpi-value">${state.db.groups.length}</div>
+        <div class="kpi-sub">${completedTasks}/${state.db.tasks.length} tasks${overdueTasks ? ` · <span style="color:var(--rose);">${overdueTasks} late</span>` : ""}</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Proofs & Mentor Flags</div>
-        <div class="kpi-value" style="color:${flaggedCount || pendingProofs ? "var(--amber)" : "var(--text)"};">${state.db.workLogs.length}</div>
-        <div class="kpi-sub">${pendingProofs} pending review · ${flaggedCount} help flag${flaggedCount === 1 ? "" : "s"}</div>
+        <div class="kpi-label"><i class="kpi-dot dot-amber"></i> Proofs</div>
+        <div class="kpi-value">${state.db.workLogs.length}</div>
+        <div class="kpi-sub">${pendingProofs} pending · ${flaggedCount} flag${flaggedCount === 1 ? "" : "s"}</div>
       </div>
     </section>
 
@@ -1148,12 +1150,12 @@ function renderAdminPortal(root) {
 /* --- Admin Tab 1: Groups & Work Allocation --- */
 function renderAdminGroupsTab(container) {
   container.innerHTML = `
-    <div class="row-between" style="margin-bottom: 14px;">
+    <div class="section-head">
       <div>
-        <h2 style="margin:0; font-size:18px;">OJT Student Groups</h2>
-        <p style="margin:2px 0 0; color:var(--text-muted); font-size:13px;">Create groups, assign tasks, inspect all proofs till date, or download whole-group PDF reports with attached proofs.</p>
+        <h2 class="section-title">Groups</h2>
+        <p class="section-sub">Organize students, assign tasks & download PDF reports.</p>
       </div>
-      <button class="btn btn-primary" id="btn-new-group">${ICONS.plus} Create Student Group</button>
+      <button class="btn btn-primary btn-pill" id="btn-new-group">${ICONS.plus} New Group</button>
     </div>
 
     ${state.db.groups.length ? `
@@ -1201,9 +1203,10 @@ function renderAdminGroupsTab(container) {
             </div>`;
         }).join("")}
       </div>` : `
-      <div class="empty-state">
-        <h3>No Groups Created Yet</h3>
-        <p>Click "Create Student Group" to select OJT students and assign them dedicated work.</p>
+      <div class="empty-state modern-empty">
+        <div class="empty-glyph">${ICONS.layers}</div>
+        <h3>No groups yet</h3>
+        <p>Create your first student group to assign work and track progress.</p>
       </div>`}
   `;
 
