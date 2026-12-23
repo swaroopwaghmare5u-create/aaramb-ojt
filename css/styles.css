@@ -1581,3 +1581,184 @@ body.has-bottom-nav .app-shell {
 .hero-card { border-radius: 24px; }
 .btn { border-radius: 12px; }
 .toast-stack { bottom: calc(86px + env(safe-area-inset-bottom, 0px)); }
+
+/* ==========================================================================
+   NATIVE APP POLISH (v11): Zero tap highlight, Splash Loader, In-App PDF
+   ========================================================================== */
+
+/* Kill the blue rectangular tap highlight everywhere — true native app feel */
+*, *::before, *::after {
+  -webkit-tap-highlight-color: transparent !important;
+}
+button, a, label, [role="button"], .fdock-item, .dock-icon-btn, .tab-btn, .auth-tab, .picker-item, .mood-btn, .card-interactive {
+  -webkit-tap-highlight-color: transparent !important;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+button:focus, a:focus, .fdock-item:focus, .dock-icon-btn:focus {
+  outline: none;
+}
+button:focus-visible, a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Instant Branded Loading Screen */
+.splash-loader {
+  min-height: 70vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+  padding: 24px;
+  animation: fadeIn 180ms ease both;
+}
+.splash-logo {
+  width: 74px;
+  height: 74px;
+  border-radius: 20px;
+  box-shadow: 0 14px 36px rgba(79, 70, 229, 0.34);
+  animation: splashPulse 1.6s ease-in-out infinite;
+}
+.splash-title {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: var(--text);
+  margin-top: 4px;
+}
+.splash-sub {
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+.splash-bar {
+  width: 128px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+  margin-top: 10px;
+}
+.splash-bar span {
+  display: block;
+  width: 45%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), #0ea5e9, var(--emerald));
+  animation: splashSlide 1.15s ease-in-out infinite;
+}
+@keyframes splashPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.05); }
+}
+@keyframes splashSlide {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(260%); }
+}
+
+/* In-App Full-Screen PDF Report Overlay (Works natively on Android APK & Web!) */
+body.pdf-open { overflow: hidden; }
+.pdf-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: #f1f5f9;
+  display: flex;
+  flex-direction: column;
+  animation: fadeIn 180ms ease both;
+}
+.pdf-toolbar {
+  position: relative;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  background: #0b0f19;
+  color: #fff;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.28);
+  flex-shrink: 0;
+}
+.pdf-tb-actions { display: flex; gap: 6px; align-items: center; }
+.pdf-tb-btn {
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 8px 13px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.pdf-tb-btn:active { transform: scale(0.95); }
+.pdf-tb-btn.primary { background: #4f46e5; border-color: #4f46e5; }
+
+.pdf-scroll {
+  flex: 1;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 14px 10px 40px;
+}
+
+.rpt-page {
+  max-width: 800px;
+  margin: 0 auto;
+  background: #ffffff;
+  color: #111827;
+  padding: 22px 18px;
+  border-radius: 14px;
+  box-shadow: 0 6px 26px rgba(15, 23, 42, 0.08);
+  font-size: 12px;
+  line-height: 1.48;
+}
+.rpt-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; border-bottom: 2px solid #111827; padding-bottom: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+.rpt-org { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #4f46e5; margin-bottom: 3px; }
+.rpt-page h1 { margin: 0; font-size: 19px; color: #09090d; }
+.rpt-sub { margin: 3px 0 0; font-size: 12px; color: #4b5563; }
+.rpt-meta { text-align: right; font-size: 10.5px; color: #4b5563; }
+.rpt-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px; }
+.rpt-kpi { border: 1px solid #e5e7eb; border-radius: 10px; padding: 9px 10px; background: #f9fafb; }
+.rpt-kpi .label { font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.04em; color: #6b7280; font-weight: 700; }
+.rpt-kpi .val { font-size: 16px; font-weight: 800; color: #111827; margin-top: 2px; }
+.rpt-page h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: #1f2937; border-bottom: 1px solid #e5e7eb; padding-bottom: 4px; margin: 18px 0 9px; }
+.rpt-info { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 12px; font-size: 11.5px; margin-bottom: 12px; }
+.rpt-page table { width: 100%; border-collapse: collapse; font-size: 11px; margin-bottom: 10px; }
+.rpt-page th, .rpt-page td { border: 1px solid #e5e7eb; padding: 6px 7px; text-align: left; vertical-align: top; color: #111827; }
+.rpt-page th { background: #f3f4f6; font-size: 10px; text-transform: uppercase; color: #374151; }
+.rpt-badge { display: inline-block; padding: 1px 7px; border-radius: 99px; font-size: 9.5px; font-weight: 700; border: 1px solid #d1d5db; background: #f3f4f6; color: #374151; }
+.rpt-badge.green { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
+.rpt-badge.indigo { background: #eef2ff; color: #4338ca; border-color: #c7d2fe; }
+.rpt-badge.amber { background: #fffbeb; color: #b45309; border-color: #fde68a; }
+.rpt-badge.red { background: #fff1f2; color: #be123c; border-color: #fecdd3; }
+.rpt-entry { border: 1px solid #d1d5db; border-radius: 8px; padding: 11px 12px; margin-bottom: 10px; break-inside: avoid; }
+.rpt-entry-head { display: flex; justify-content: space-between; gap: 6px; border-bottom: 1px solid #f3f4f6; padding-bottom: 5px; margin-bottom: 7px; flex-wrap: wrap; }
+.rpt-two { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-top: 7px; }
+.rpt-subbox { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; padding: 6px 8px; font-size: 11px; }
+.rpt-subbox .st { font-size: 9px; text-transform: uppercase; color: #6b7280; font-weight: 700; margin-bottom: 2px; }
+.rpt-proof-box { margin-top: 8px; border: 1px solid #e5e7eb; border-radius: 6px; padding: 7px; background: #f9fafb; break-inside: avoid; }
+.rpt-proof-caption { font-size: 10.5px; color: #374151; margin-bottom: 5px; }
+.rpt-proof-caption a { color: #4f46e5; text-decoration: none; font-weight: 600; }
+.rpt-proof-box img { display: block; max-width: 100%; max-height: 270px; object-fit: contain; border-radius: 4px; border: 1px solid #d1d5db; background: #fff; }
+.rpt-proof-empty { font-size: 10.5px; color: #9ca3af; margin-top: 6px; font-style: italic; }
+.rpt-proof-fallback { font-size: 10.5px; color: #4b5563; }
+.rpt-remark { margin-top: 6px; padding: 5px 8px; border-left: 3px solid #4f46e5; background: #eef2ff; font-size: 10.5px; border-radius: 4px; }
+.rpt-footer { margin-top: 20px; padding-top: 9px; border-top: 1px solid #e5e7eb; display: flex; justify-content: space-between; font-size: 10px; color: #6b7280; gap: 6px; flex-wrap: wrap; }
+
+@media (max-width: 600px) {
+  .rpt-kpis { grid-template-columns: repeat(2, 1fr); }
+  .rpt-info, .rpt-two { grid-template-columns: 1fr; }
+  .rpt-meta { text-align: left; }
+}
+
+@media print {
+  .app-shell, .floating-dock, #modal-root, .toast-stack, .pdf-toolbar { display: none !important; }
+  .pdf-overlay { position: static; background: #fff; }
+  .pdf-scroll { padding: 0; overflow: visible; }
+  .rpt-page { box-shadow: none; padding: 0; max-width: 100%; border-radius: 0; }
+}

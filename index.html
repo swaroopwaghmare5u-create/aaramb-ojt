@@ -21,18 +21,27 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/styles.css?v=10" />
+  <link rel="stylesheet" href="./css/styles.css?v=11" />
 </head>
 <body>
   <div class="app-shell">
     <header class="topbar" id="topbar"></header>
-    <main id="app-root"></main>
+    <main id="app-root">
+      <!-- Instant Branded Loading Screen (Zero Blank Frame!) -->
+      <div class="splash-loader" id="boot-loader" role="status" aria-live="polite">
+        <img src="./assets/logo.svg" alt="Aaramb OJT" class="splash-logo" />
+        <div class="splash-title">Aaramb OJT</div>
+        <div class="splash-sub">Navjeevan Lok Vikas Sanstha</div>
+        <div class="splash-bar"><span></span></div>
+      </div>
+    </main>
   </div>
 
   <nav class="floating-dock" id="bottom-nav" aria-label="Primary navigation"></nav>
   <div id="modal-root"></div>
+  <div id="pdf-overlay-root"></div>
   <div class="toast-stack" id="toast-root" aria-live="polite"></div>
 
-  <script type="module" src="./js/app.js?v=10"></script>
+  <script type="module" src="./js/app.js?v=11"></script>
 </body>
 </html>

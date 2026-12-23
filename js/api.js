@@ -2,6 +2,30 @@ import { getConfig } from "./config.js";
 
 const DB_KEY = "ojt_platform_local_db_v1";
 const EXTRAS_KEY = "ojt_admin_extras_v1";
+const CACHE_KEY = "ojt_live_cache_v1";
+
+export function normalizeTimeStr(val) {
+  const s = String(val ?? "").trim();
+  if (!s) return "";
+  // Google Sheets converts HH:mm to epoch Date 1899-12-30
+  if (/^1899-|^1900-/.test(s)) return "";
+  const m = s.match(/(\d{1,2}):(\d{2})/);
+  if (m) return `${String(Number(m[1])).padStart(2, "0")}:${m[2]}`;
+  return s;
+}
+
+export function readCachedDB() {
+  try {
+    const raw = localStorage.getItem(CACHE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveCachedDB(db) {
+  try { localStorage.setItem(CACHE_KEY, JSON.stringify(db)); } catch {}
+}
 
 function todayStr() {
   const now = new Date();
@@ -142,8 +166,8 @@ function applyOverlays(db) {
     id: String(a.id ?? ""),
     studentId: String(a.studentId ?? ""),
     date: String(a.date ?? ""),
-    checkIn: String(a.checkIn ?? ""),
-    checkOut: String(a.checkOut ?? ""),
+    checkIn: normalizeTimeStr(a.checkIn),
+    checkOut: normalizeTimeStr(a.checkOut),
     status: String(a.status ?? ""),
     ...(ex.attendanceOverrides[a.id] || {})
   }));
@@ -413,8 +437,9 @@ export const API = {
 
   async bootstrap() {
     if (isLiveMode()) {
-      const db = await callGAS("bootstrap");
-      return applyOverlays(db);
+      const db = applyOverlays(await callGAS("bootstrap"));
+      saveCachedDB(db);
+      return db;
     }
     return readLocalDB();
   },

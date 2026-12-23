@@ -203,7 +203,19 @@ function readSheetObjects(def) {
     if (!row[0] && !row[1]) continue;
     const obj = {};
     for (let c = 0; c < headers.length; c++) {
-      obj[headers[c]] = row[c] instanceof Date ? Utilities.formatDate(row[c], "Asia/Kolkata", "yyyy-MM-dd") : row[c];
+      const h = headers[c];
+      const val = row[c];
+      if (val instanceof Date) {
+        if (h === "checkIn" || h === "checkOut" || val.getFullYear() < 1920) {
+          obj[h] = Utilities.formatDate(val, "Asia/Kolkata", "HH:mm");
+        } else if (h === "timestamp" || h === "reviewedAt") {
+          obj[h] = Utilities.formatDate(val, "Asia/Kolkata", "yyyy-MM-dd HH:mm");
+        } else {
+          obj[h] = Utilities.formatDate(val, "Asia/Kolkata", "yyyy-MM-dd");
+        }
+      } else {
+        obj[h] = val;
+      }
     }
     out.push(obj);
   }
@@ -332,7 +344,7 @@ function handleCheckIn(p) {
       throw new Error("Already checked in today.");
     }
   }
-  sh.appendRow([makeId("ATT"), p.studentId, p.date, p.checkIn, "", 0, "Active"]);
+  sh.appendRow([makeId("ATT"), p.studentId, p.date, "'" + String(p.checkIn || ""), "", 0, "Active"]);
 }
 
 function handleCheckOutWithFeedback(p) {
@@ -341,8 +353,9 @@ function handleCheckOutWithFeedback(p) {
     const rows = attSh.getDataRange().getValues();
     for (let i = rows.length - 1; i >= 1; i--) {
       if (rows[i][1] === p.studentId && String(rows[i][2]) === String(p.date) && rows[i][6] === "Active") {
-        const mins = calcDiffMins(String(rows[i][3]), String(p.checkOut));
-        attSh.getRange(i + 1, 5, 1, 3).setValues([[p.checkOut, mins, "Completed"]]);
+        const startStr = rows[i][3] instanceof Date ? Utilities.formatDate(rows[i][3], "Asia/Kolkata", "HH:mm") : String(rows[i][3]);
+        const mins = calcDiffMins(startStr, String(p.checkOut));
+        attSh.getRange(i + 1, 5, 1, 3).setValues([["'" + String(p.checkOut || ""), mins, "Completed"]]);
         break;
       }
     }
@@ -374,7 +387,7 @@ function handleManualAttendance(p) {
       return;
     }
   }
-  sh.appendRow([makeId("ATT"), p.studentId, p.date, p.checkIn || "09:30", p.checkOut || "", mins, status]);
+  sh.appendRow([makeId("ATT"), p.studentId, p.date, "'" + String(p.checkIn || "09:30"), p.checkOut ? ("'" + String(p.checkOut)) : "", mins, status]);
 }
 
 function handleSubmitWorkLog(p) {

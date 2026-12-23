@@ -1,7 +1,7 @@
-import { getConfig, saveConfig, isDriveUrl, getDriveThumbnailUrl, getDriveViewUrl, hasValidFormUrl } from "./config.js?v=10";
-import { ICONS } from "./icons.js?v=10";
-import { API, isLiveMode, resetLocalDemoDB, hashPassword, backendVersionInfo, parseProofs, isSharedGroupLog, nowTimeHHMM } from "./api.js?v=10";
-import { openIndividualPdfReport, openGroupPdfReport } from "./pdfReport.js?v=10";
+import { getConfig, saveConfig, isDriveUrl, getDriveThumbnailUrl, getDriveViewUrl, hasValidFormUrl } from "./config.js?v=11";
+import { ICONS } from "./icons.js?v=11";
+import { API, isLiveMode, resetLocalDemoDB, hashPassword, backendVersionInfo, parseProofs, isSharedGroupLog, nowTimeHHMM, readCachedDB } from "./api.js?v=11";
+import { openIndividualPdfReport, openGroupPdfReport, closePdfOverlay, isPdfOverlayOpen } from "./pdfReport.js?v=11";
 
 const SESSION_KEY = "ojt_session_v2";
 const THEME_KEY = "ojt_theme_v1";
@@ -134,8 +134,12 @@ function getTodayAttendance(studentId) {
 }
 
 function calcElapsedSince(hhmm) {
-  if (!hhmm) return "00:00:00";
-  const [h, m] = String(hhmm).split(":").map(Number);
+  const s = String(hhmm ?? "").trim();
+  const match = s.match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return "";
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (Number.isNaN(h) || Number.isNaN(m) || h > 23 || m > 59) return "";
   const start = new Date();
   start.setHours(h, m, 0, 0);
   let diffSec = Math.max(0, Math.floor((Date.now() - start.getTime()) / 1000));
@@ -446,7 +450,8 @@ function startLiveTicker() {
     }
     const timerEl = document.getElementById("active-session-timer");
     if (timerEl && timerEl.dataset.checkin) {
-      timerEl.textContent = calcElapsedSince(timerEl.dataset.checkin);
+      const elapsed = calcElapsedSince(timerEl.dataset.checkin);
+      if (elapsed) timerEl.textContent = elapsed;
     }
   }, 1000);
 }
@@ -774,9 +779,9 @@ function renderStudentPortal(root) {
           <div style="flex: 1; min-width: 220px;">
             <div class="row" style="margin-bottom: 8px;">
               ${isCheckedIn
-                ? `<span class="badge badge-emerald"><span class="pulse-dot"></span> Checked In at ${esc(todayRec.checkIn)}</span>`
+                ? `<span class="badge badge-emerald"><span class="pulse-dot"></span> Checked In${todayRec.checkIn ? ` at ${esc(todayRec.checkIn)}` : ""}</span>`
                 : isDoneToday
-                ? `<span class="badge badge-accent">${ICONS.checkCircle} Done (${esc(todayRec.checkIn)} – ${esc(todayRec.checkOut)})</span>`
+                ? `<span class="badge badge-accent">${ICONS.checkCircle} Done${todayRec.checkIn ? ` (${esc(todayRec.checkIn)} – ${esc(todayRec.checkOut || "")})` : ""}</span>`
                 : `<span class="badge badge-neutral">${ICONS.clock} Not Checked In</span>`}
               <span class="badge badge-neutral">${esc(todayStr())}</span>
             </div>
@@ -785,10 +790,12 @@ function renderStudentPortal(root) {
               ${new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true })}
             </div>
 
-            ${isCheckedIn
+            ${isCheckedIn && calcElapsedSince(todayRec.checkIn)
               ? `<div style="margin-top:6px; color:var(--emerald); font-weight:600; font-size:13.5px;">
                   Active Session: <span id="active-session-timer" data-checkin="${esc(todayRec.checkIn)}">${calcElapsedSince(todayRec.checkIn)}</span>
                  </div>`
+              : isCheckedIn
+              ? `<div style="margin-top:6px; color:var(--emerald); font-weight:600; font-size:13.5px;">Session active</div>`
               : `<div style="margin-top:6px; color:var(--text-muted); font-size:13px;">
                   ${esc(student.email || student.phone || "OJT Member")} · ${esc(student.area || "Active")}
                  </div>`}
@@ -1467,7 +1474,7 @@ function renderAdminStudentsTab(container) {
                 </td>
                 <td data-label="Today">
                   ${tRec?.status === "Active"
-                    ? `<span class="badge badge-emerald"><span class="pulse-dot"></span> In ${esc(tRec.checkIn)}</span>`
+                    ? `<span class="badge badge-emerald"><span class="pulse-dot"></span> ${tRec.checkIn ? `In ${esc(tRec.checkIn)}` : "Active"}</span>`
                     : tRec?.status === "Completed"
                     ? `<span class="badge badge-accent">Done (${formatHours(tRec.durationMins)})</span>`
                     : `<span class="badge badge-neutral">Absent</span>`}
@@ -2655,5 +2662,63 @@ function openAddStudentModal(editStudent = null) {
   };
 }
 
-/* ---------------- Boot ---------------- */
-syncData(true);
+/* ---------------- Native Android + Browser Back Button Handler ---------------- */
+let lastBackPressAt = 0;
+
+window.AarambOnBackPress = function () {
+  // 1. Close PDF report overlay first
+  if (isPdfOverlayOpen()) {
+    closePdfOverlay();
+    return "handled";
+  }
+  // 2. Close any open modal / drawer / lightbox
+  const modalRoot = document.getElementById("modal-root");
+  if (modalRoot && modalRoot.firstElementChild) {
+    closeModal();
+    return "handled";
+  }
+  // 3. Navigate back to Home tab inside Student or Admin portal
+  if (state.session?.role === "student" && state.studentTab !== "tasks") {
+    state.studentTab = "tasks";
+    render();
+    window.scrollTo(0, 0);
+    return "handled";
+  }
+  if (state.session?.role === "admin" && state.adminTab !== "groups") {
+    state.adminTab = "groups";
+    render();
+    window.scrollTo(0, 0);
+    return "handled";
+  }
+  // 4. Double-press back to minimize/exit cleanly
+  const now = Date.now();
+  if (now - lastBackPressAt < 2200) {
+    lastBackPressAt = 0;
+    return "exit";
+  }
+  lastBackPressAt = now;
+  toast("Press back again to exit", "info");
+  return "handled";
+};
+
+// Keep browser back button consistent on mobile web too
+try {
+  window.history.pushState({ aaramb: true }, "");
+  window.addEventListener("popstate", () => {
+    const res = window.AarambOnBackPress();
+    if (res === "handled") {
+      window.history.pushState({ aaramb: true }, "");
+    }
+  });
+} catch {}
+
+/* ---------------- Boot (Instant Cached Render + Silent Live Sync!) ---------------- */
+const cached = isLiveMode() ? readCachedDB() : null;
+if (cached && Array.isArray(cached.students)) {
+  state.db = cached;
+  render();
+  syncData(true);
+} else {
+  // Branded splash loader in index.html stays visible until first live fetch completes
+  syncData(true);
+}

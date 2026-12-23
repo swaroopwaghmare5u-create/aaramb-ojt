@@ -1,8 +1,7 @@
 /**
- * Aaramb OJT — Print-Ready PDF Report Generator (Individual & Whole Group)
- * Uses native browser Save-as-PDF engine so Google Drive proof images, base64
- * screenshots, clickable Drive links, tables, and multi-page breaks render
- * with 100% sharpness and zero CORS canvas failures.
+ * Aaramb OJT — In-App PDF Report Viewer & Native Print/Save Engine
+ * Renders as a clean full-screen overlay inside the app (works identically on
+ * Android APK via AarambNative PrintManager/MediaStore AND on Desktop/Mobile Web).
  */
 import { getDriveThumbnailUrl, getDriveViewUrl, isDriveUrl } from "./config.js";
 
@@ -13,6 +12,13 @@ function esc(str) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+function cleanTimeDisplay(val) {
+  const s = String(val ?? "").trim();
+  if (!s) return "—";
+  if (/^1899-|^1900-/.test(s)) return "Active";
+  return s;
 }
 
 function formatHours(mins) {
@@ -62,21 +68,21 @@ function renderSingleProof(item) {
 
   if (imgSrc && !proofUrl.startsWith("data:application/pdf")) {
     return `
-      <div class="proof-box">
-        <div class="proof-caption">
+      <div class="rpt-proof-box">
+        <div class="rpt-proof-caption">
           <strong>Proof:</strong> ${esc(item.name || "Work Proof Image")}
           ${!isBase64Img ? ` · <a href="${esc(viewHref)}" target="_blank" rel="noopener">Open in Drive ↗</a>` : ""}
         </div>
         <img src="${esc(imgSrc)}" alt="${esc(item.name || "Work proof")}" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" />
-        <div class="proof-fallback" style="display:none;">
+        <div class="rpt-proof-fallback" style="display:none;">
           Preview unavailable offline. <a href="${esc(viewHref)}" target="_blank" rel="noopener">Open proof link ↗</a>
         </div>
       </div>`;
   }
 
   return `
-    <div class="proof-box">
-      <div class="proof-caption">
+    <div class="rpt-proof-box">
+      <div class="rpt-proof-caption">
         <strong>Proof Link:</strong>
         <a href="${esc(viewHref)}" target="_blank" rel="noopener">${esc(item.name || viewHref)} ↗</a>
       </div>
@@ -85,276 +91,147 @@ function renderSingleProof(item) {
 
 function renderProofBlock(log) {
   const items = parseProofItems(log);
-  if (!items.length) return `<div class="proof-empty">No proof file attached.</div>`;
+  if (!items.length) return `<div class="rpt-proof-empty">No proof file attached.</div>`;
   const sharedTag = String(log?.proofType || "").startsWith("shared_")
-    ? `<div style="margin-top:7px;"><span class="badge indigo">Shared Group Proof</span></div>`
+    ? `<div style="margin-top:7px;"><span class="rpt-badge indigo">Shared Group Proof</span></div>`
     : "";
   return sharedTag + items.map(renderSingleProof).join("");
 }
 
-function buildReportDocument({ title, subtitle, filename, cfg, bodyHtml }) {
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <title>${esc(filename)}</title>
-  <style>
-    @page { size: A4; margin: 14mm 12mm; }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      padding: 0;
-      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      color: #111827;
-      background: #f3f4f6;
-      font-size: 12px;
-      line-height: 1.48;
-    }
-    .toolbar {
-      position: sticky;
-      top: 0;
-      z-index: 20;
-      background: #09090d;
-      color: #f5f5f7;
-      padding: 12px 20px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      box-shadow: 0 2px 14px rgba(0,0,0,0.25);
-    }
-    .toolbar-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-    .tb-btn {
-      border: 1px solid rgba(255,255,255,0.2);
-      background: #181822;
-      color: #fff;
-      font: inherit;
-      font-size: 12.5px;
-      font-weight: 600;
-      padding: 8px 14px;
-      border-radius: 8px;
-      cursor: pointer;
-    }
-    .tb-btn.primary { background: #4f46e5; border-color: #4f46e5; }
-    .page {
-      max-width: 820px;
-      margin: 20px auto 40px;
-      background: #ffffff;
-      padding: 28px 32px;
-      border-radius: 10px;
-      box-shadow: 0 8px 30px rgba(0,0,0,0.08);
-    }
-    .doc-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-start;
-      gap: 16px;
-      border-bottom: 2px solid #111827;
-      padding-bottom: 14px;
-      margin-bottom: 18px;
-    }
-    .org-tag {
-      display: inline-block;
-      font-size: 10px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: #4f46e5;
-      margin-bottom: 4px;
-    }
-    h1 { margin: 0; font-size: 21px; letter-spacing: -0.02em; color: #09090d; }
-    .subtitle { margin: 3px 0 0; font-size: 12.5px; color: #4b5563; }
-    .meta-right { text-align: right; font-size: 11px; color: #4b5563; white-space: nowrap; }
-    .kpi-grid {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 10px;
-      margin-bottom: 18px;
-    }
-    .kpi {
-      border: 1px solid #e5e7eb;
-      border-radius: 8px;
-      padding: 10px 12px;
-      background: #f9fafb;
-    }
-    .kpi .label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: #6b7280; font-weight: 700; }
-    .kpi .val { font-size: 18px; font-weight: 800; color: #111827; margin-top: 2px; }
-    h2 {
-      font-size: 13.5px;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      color: #1f2937;
-      border-bottom: 1px solid #e5e7eb;
-      padding-bottom: 5px;
-      margin: 22px 0 10px;
-    }
-    .info-grid {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 8px 16px;
-      font-size: 12px;
-      margin-bottom: 14px;
-    }
-    .info-grid div strong { color: #374151; }
-    table { width: 100%; border-collapse: collapse; font-size: 11.5px; margin-bottom: 12px; }
-    th, td { border: 1px solid #e5e7eb; padding: 6px 8px; text-align: left; vertical-align: top; }
-    th { background: #f3f4f6; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.04em; color: #374151; }
-    .badge {
-      display: inline-block;
-      padding: 1px 7px;
-      border-radius: 99px;
-      font-size: 10px;
-      font-weight: 700;
-      border: 1px solid #d1d5db;
-      background: #f3f4f6;
-      color: #374151;
-    }
-    .badge.green { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
-    .badge.indigo { background: #eef2ff; color: #4338ca; border-color: #c7d2fe; }
-    .badge.amber { background: #fffbeb; color: #b45309; border-color: #fde68a; }
-    .badge.red { background: #fff1f2; color: #be123c; border-color: #fecdd3; }
-    .entry {
-      border: 1px solid #d1d5db;
-      border-radius: 8px;
-      padding: 12px 14px;
-      margin-bottom: 12px;
-      background: #fff;
-      break-inside: avoid;
-      page-break-inside: avoid;
-    }
-    .entry-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-      border-bottom: 1px solid #f3f4f6;
-      padding-bottom: 6px;
-      margin-bottom: 8px;
-      font-size: 12px;
-    }
-    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
-    .subbox { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; padding: 7px 9px; font-size: 11.3px; }
-    .subbox .st { font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.05em; color: #6b7280; font-weight: 700; margin-bottom: 2px; }
-    .proof-box {
-      margin-top: 9px;
-      border: 1px solid #e5e7eb;
-      border-radius: 6px;
-      padding: 8px;
-      background: #f9fafb;
-      break-inside: avoid;
-    }
-    .proof-caption { font-size: 11px; color: #374151; margin-bottom: 6px; }
-    .proof-caption a { color: #4f46e5; text-decoration: none; font-weight: 600; }
-    .proof-box img {
-      display: block;
-      max-width: 100%;
-      max-height: 290px;
-      object-fit: contain;
-      border-radius: 5px;
-      border: 1px solid #d1d5db;
-      background: #fff;
-    }
-    .proof-empty { font-size: 11px; color: #9ca3af; margin-top: 7px; font-style: italic; }
-    .proof-fallback { font-size: 11px; color: #4b5563; }
-    .remark {
-      margin-top: 7px;
-      padding: 6px 9px;
-      border-left: 3px solid #4f46e5;
-      background: #eef2ff;
-      font-size: 11px;
-      border-radius: 4px;
-    }
-    .doc-footer {
-      margin-top: 26px;
-      padding-top: 10px;
-      border-top: 1px solid #e5e7eb;
-      display: flex;
-      justify-content: space-between;
-      font-size: 10.5px;
-      color: #6b7280;
-    }
-    @media print {
-      body { background: #fff; }
-      .toolbar { display: none !important; }
-      .page { box-shadow: none; margin: 0; padding: 0; max-width: 100%; border-radius: 0; }
-    }
-  </style>
-</head>
-<body>
-  <div class="toolbar">
-    <div>
-      <strong>${esc(title)}</strong>
-      <div style="font-size:11px; color:#a1a1aa;">Click "Print / Save as PDF" → Destination: Save as PDF (includes all attached proof images & links)</div>
-    </div>
-    <div class="toolbar-actions">
-      <button class="tb-btn" id="btn-dl-html">Download HTML Copy</button>
-      <button class="tb-btn primary" id="btn-print-pdf">Print / Save as PDF</button>
-      <button class="tb-btn" onclick="window.close()">Close</button>
-    </div>
-  </div>
-
-  <div class="page">
-    <div class="doc-header">
-      <div>
-        <div class="org-tag">${esc(cfg.orgName)} · ${esc(cfg.appName)}</div>
-        <h1>${esc(title)}</h1>
-        <p class="subtitle">${esc(subtitle)}</p>
-      </div>
-      <div class="meta-right">
-        <div><strong>Generated:</strong> ${esc(todayLabel())}</div>
-        <div><strong>Target:</strong> ${esc(cfg.targetHours)} OJT Hours</div>
-      </div>
-    </div>
-
-    ${bodyHtml}
-
-    <div class="doc-footer">
-      <span>${esc(cfg.orgName)} — Official OJT Record</span>
-      <span>Verified via ${esc(cfg.appName)} · ${esc(todayLabel())}</span>
-    </div>
-  </div>
-
-  <script>
-    document.getElementById('btn-print-pdf').onclick = () => window.print();
-    document.getElementById('btn-dl-html').onclick = () => {
-      const html = '<!DOCTYPE html>' + document.documentElement.outerHTML;
-      const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = ${JSON.stringify(filename + ".html")};
-      a.click();
-      URL.revokeObjectURL(a.href);
-    };
-  </script>
-</body>
-</html>`;
-}
-
-function presentReport(html, filename, toast) {
-  const win = window.open("", "_blank");
-  if (win) {
-    win.document.open();
-    win.document.write(html);
-    win.document.close();
-    win.focus();
-    toast?.(`Report ready — click "Print / Save as PDF"`, "success");
-    return true;
-  }
-  // Popup blocked fallback: download standalone printable HTML file
-  const blob = new Blob([html], { type: "text/html;charset=utf-8" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `${filename}.html`;
-  a.click();
-  URL.revokeObjectURL(a.href);
-  toast?.(`Popup blocked — downloaded ${filename}.html (open & Print → Save as PDF)`, "info");
-  return false;
-}
-
 function reviewBadge(status) {
-  if (status === "Approved") return `<span class="badge green">Approved</span>`;
-  if (status === "Needs Revision") return `<span class="badge red">Needs Revision</span>`;
-  return `<span class="badge amber">Pending Review</span>`;
+  if (status === "Approved") return `<span class="rpt-badge green">Approved</span>`;
+  if (status === "Needs Revision") return `<span class="rpt-badge red">Needs Revision</span>`;
+  return `<span class="rpt-badge amber">Pending Review</span>`;
+}
+
+const STANDALONE_REPORT_CSS = `
+  @page { size: A4; margin: 12mm; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; padding: 16px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #111827; background: #fff; font-size: 12px; line-height: 1.48; }
+  .rpt-page { max-width: 800px; margin: 0 auto; background: #fff; }
+  .rpt-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; border-bottom: 2px solid #111827; padding-bottom: 12px; margin-bottom: 16px; }
+  .rpt-org { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #4f46e5; margin-bottom: 3px; }
+  .rpt-page h1 { margin: 0; font-size: 20px; color: #09090d; }
+  .rpt-sub { margin: 3px 0 0; font-size: 12px; color: #4b5563; }
+  .rpt-meta { text-align: right; font-size: 10.5px; color: #4b5563; white-space: nowrap; }
+  .rpt-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px; }
+  .rpt-kpi { border: 1px solid #e5e7eb; border-radius: 8px; padding: 9px 11px; background: #f9fafb; }
+  .rpt-kpi .label { font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.05em; color: #6b7280; font-weight: 700; }
+  .rpt-kpi .val { font-size: 17px; font-weight: 800; color: #111827; margin-top: 2px; }
+  .rpt-page h2 { font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.06em; color: #1f2937; border-bottom: 1px solid #e5e7eb; padding-bottom: 4px; margin: 18px 0 9px; }
+  .rpt-info { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 14px; font-size: 11.5px; margin-bottom: 12px; }
+  .rpt-page table { width: 100%; border-collapse: collapse; font-size: 11px; margin-bottom: 10px; }
+  .rpt-page th, .rpt-page td { border: 1px solid #e5e7eb; padding: 6px 7px; text-align: left; vertical-align: top; }
+  .rpt-page th { background: #f3f4f6; font-size: 10px; text-transform: uppercase; color: #374151; }
+  .rpt-badge { display: inline-block; padding: 1px 7px; border-radius: 99px; font-size: 9.5px; font-weight: 700; border: 1px solid #d1d5db; background: #f3f4f6; color: #374151; }
+  .rpt-badge.green { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
+  .rpt-badge.indigo { background: #eef2ff; color: #4338ca; border-color: #c7d2fe; }
+  .rpt-badge.amber { background: #fffbeb; color: #b45309; border-color: #fde68a; }
+  .rpt-badge.red { background: #fff1f2; color: #be123c; border-color: #fecdd3; }
+  .rpt-entry { border: 1px solid #d1d5db; border-radius: 8px; padding: 11px 13px; margin-bottom: 10px; break-inside: avoid; }
+  .rpt-entry-head { display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px solid #f3f4f6; padding-bottom: 5px; margin-bottom: 7px; flex-wrap: wrap; }
+  .rpt-two { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-top: 7px; }
+  .rpt-subbox { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; padding: 6px 8px; font-size: 11px; }
+  .rpt-subbox .st { font-size: 9px; text-transform: uppercase; color: #6b7280; font-weight: 700; margin-bottom: 2px; }
+  .rpt-proof-box { margin-top: 8px; border: 1px solid #e5e7eb; border-radius: 6px; padding: 7px; background: #f9fafb; break-inside: avoid; }
+  .rpt-proof-caption { font-size: 10.5px; color: #374151; margin-bottom: 5px; }
+  .rpt-proof-caption a { color: #4f46e5; text-decoration: none; font-weight: 600; }
+  .rpt-proof-box img { display: block; max-width: 100%; max-height: 270px; object-fit: contain; border-radius: 4px; border: 1px solid #d1d5db; background: #fff; }
+  .rpt-proof-empty { font-size: 10.5px; color: #9ca3af; margin-top: 6px; font-style: italic; }
+  .rpt-proof-fallback { font-size: 10.5px; color: #4b5563; }
+  .rpt-remark { margin-top: 6px; padding: 5px 8px; border-left: 3px solid #4f46e5; background: #eef2ff; font-size: 10.5px; border-radius: 4px; }
+  .rpt-footer { margin-top: 22px; padding-top: 9px; border-top: 1px solid #e5e7eb; display: flex; justify-content: space-between; font-size: 10px; color: #6b7280; gap: 8px; flex-wrap: wrap; }
+`;
+
+function buildPageInner({ title, subtitle, cfg, bodyHtml }) {
+  return `
+    <div class="rpt-page">
+      <div class="rpt-header">
+        <div>
+          <div class="rpt-org">${esc(cfg.orgName)} · ${esc(cfg.appName)}</div>
+          <h1>${esc(title)}</h1>
+          <p class="rpt-sub">${esc(subtitle)}</p>
+        </div>
+        <div class="rpt-meta">
+          <div><strong>Generated:</strong> ${esc(todayLabel())}</div>
+          <div><strong>Target:</strong> ${esc(cfg.targetHours)} OJT Hours</div>
+        </div>
+      </div>
+      ${bodyHtml}
+      <div class="rpt-footer">
+        <span>${esc(cfg.orgName)} — Official OJT Record</span>
+        <span>Verified via ${esc(cfg.appName)} · ${esc(todayLabel())}</span>
+      </div>
+    </div>`;
+}
+
+function buildStandaloneHtml(title, pageInner) {
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>${esc(title)}</title><style>${STANDALONE_REPORT_CSS}</style></head><body>${pageInner}</body></html>`;
+}
+
+export function closePdfOverlay() {
+  const root = document.getElementById("pdf-overlay-root");
+  if (root) {
+    root.innerHTML = "";
+    document.body.classList.remove("pdf-open");
+  }
+}
+
+export function isPdfOverlayOpen() {
+  const root = document.getElementById("pdf-overlay-root");
+  return Boolean(root && root.firstElementChild);
+}
+
+function presentReport({ title, subtitle, filename, cfg, bodyHtml, toast }) {
+  const root = document.getElementById("pdf-overlay-root");
+  const pageInner = buildPageInner({ title, subtitle, cfg, bodyHtml });
+  const standaloneHtml = buildStandaloneHtml(filename, pageInner);
+
+  if (!root) {
+    window.print();
+    return;
+  }
+
+  document.body.classList.add("pdf-open");
+  root.innerHTML = `
+    <div class="pdf-overlay" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+      <div class="pdf-toolbar">
+        <button type="button" class="pdf-tb-btn" id="pdf-btn-close">← Close</button>
+        <div class="pdf-tb-actions">
+          <button type="button" class="pdf-tb-btn" id="pdf-btn-save">Save Copy</button>
+          <button type="button" class="pdf-tb-btn primary" id="pdf-btn-print">PDF / Print</button>
+        </div>
+      </div>
+      <div class="pdf-scroll">
+        ${pageInner}
+      </div>
+    </div>
+  `;
+
+  root.querySelector("#pdf-btn-close").onclick = () => closePdfOverlay();
+
+  root.querySelector("#pdf-btn-print").onclick = () => {
+    if (window.AarambNative && typeof window.AarambNative.printReport === "function") {
+      window.AarambNative.printReport(filename, standaloneHtml);
+      toast?.("Opening PDF / Print dialog...", "info");
+    } else {
+      window.print();
+    }
+  };
+
+  root.querySelector("#pdf-btn-save").onclick = () => {
+    if (window.AarambNative && typeof window.AarambNative.saveHtmlReport === "function") {
+      window.AarambNative.saveHtmlReport(filename + ".html", standaloneHtml);
+      return;
+    }
+    const blob = new Blob([standaloneHtml], { type: "text/html;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${filename}.html`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    toast?.(`Saved ${filename}.html`, "success");
+  };
 }
 
 export function openIndividualPdfReport({ student, cfg, groups, tasks, attendance, workLogs, feedbacks, toast }) {
@@ -369,26 +246,26 @@ export function openIndividualPdfReport({ student, cfg, groups, tasks, attendanc
   const filename = `${safeFileSlug(student.name)}_OJT_Record_${todayFileStamp()}`;
 
   const bodyHtml = `
-    <div class="kpi-grid">
-      <div class="kpi"><div class="label">Total OJT Hours</div><div class="val">${formatHours(totalMins)}</div></div>
-      <div class="kpi"><div class="label">Target Progress</div><div class="val">${pct}%</div></div>
-      <div class="kpi"><div class="label">Work Logs & Proofs</div><div class="val">${workLogs.length}</div></div>
-      <div class="kpi"><div class="label">Avg Learning Score</div><div class="val">${avgLearn}/5</div></div>
+    <div class="rpt-kpis">
+      <div class="rpt-kpi"><div class="label">Total Hours</div><div class="val">${formatHours(totalMins)}</div></div>
+      <div class="rpt-kpi"><div class="label">Progress</div><div class="val">${pct}%</div></div>
+      <div class="rpt-kpi"><div class="label">Work Proofs</div><div class="val">${workLogs.length}</div></div>
+      <div class="rpt-kpi"><div class="label">Avg Score</div><div class="val">${avgLearn}/5</div></div>
     </div>
 
     <h2>Student Profile</h2>
-    <div class="info-grid">
+    <div class="rpt-info">
       <div><strong>Full Name:</strong> ${esc(student.name)}</div>
-      <div><strong>Stream / Course:</strong> ${esc(student.stream || "—")}</div>
-      <div><strong>College / Institute:</strong> ${esc(student.college || "—")}</div>
-      <div><strong>Area / Location:</strong> ${esc(student.area || "—")}</div>
+      <div><strong>Stream:</strong> ${esc(student.stream || "—")}</div>
+      <div><strong>College:</strong> ${esc(student.college || "—")}</div>
+      <div><strong>Area:</strong> ${esc(student.area || "—")}</div>
       <div><strong>Email:</strong> ${esc(student.email || "—")}</div>
       <div><strong>Phone:</strong> ${esc(student.phone || "—")}</div>
-      <div><strong>Assigned Group(s):</strong> ${esc(groupNames)}</div>
-      <div><strong>Interest / Track:</strong> ${esc(student.interest || "—")}</div>
+      <div><strong>Group(s):</strong> ${esc(groupNames)}</div>
+      <div><strong>Interest:</strong> ${esc(student.interest || "—")}</div>
     </div>
 
-    <h2>Attendance Log (${attendance.length} sessions)</h2>
+    <h2>Attendance Log (${attendance.length} session${attendance.length === 1 ? "" : "s"})</h2>
     ${attendance.length ? `
       <table>
         <thead><tr><th>Date</th><th>Check In</th><th>Check Out</th><th>Duration</th><th>Status</th></tr></thead>
@@ -396,10 +273,10 @@ export function openIndividualPdfReport({ student, cfg, groups, tasks, attendanc
           ${attendance.map(a => `
             <tr>
               <td>${esc(a.date)}</td>
-              <td>${esc(a.checkIn || "—")}</td>
-              <td>${esc(a.checkOut || "—")}</td>
+              <td>${esc(cleanTimeDisplay(a.checkIn))}</td>
+              <td>${esc(cleanTimeDisplay(a.checkOut))}</td>
               <td>${a.durationMins ? formatHours(a.durationMins) : "—"}</td>
-              <td><span class="badge ${a.status === "Completed" ? "green" : "amber"}">${esc(a.status)}</span></td>
+              <td><span class="rpt-badge ${a.status === "Completed" ? "green" : "amber"}">${esc(a.status)}</span></td>
             </tr>`).join("")}
         </tbody>
       </table>` : `<p style="color:#6b7280;">No attendance sessions recorded.</p>`}
@@ -409,21 +286,21 @@ export function openIndividualPdfReport({ student, cfg, groups, tasks, attendanc
       const grp = groups.find(g => g.id === l.groupId);
       const tsk = tasks.find(t => t.id === l.taskId);
       return `
-        <div class="entry">
-          <div class="entry-head">
+        <div class="rpt-entry">
+          <div class="rpt-entry-head">
             <div><strong>#${workLogs.length - idx} · ${esc(l.date)}</strong> ${l.timestamp ? `(${esc(l.timestamp)})` : ""}</div>
             <div>
-              ${grp ? `<span class="badge indigo">${esc(grp.name)}</span>` : ""}
-              ${tsk ? `<span class="badge">${esc(tsk.title)}</span>` : ""}
+              ${grp ? `<span class="rpt-badge indigo">${esc(grp.name)}</span>` : ""}
+              ${tsk ? `<span class="rpt-badge">${esc(tsk.title)}</span>` : ""}
               ${reviewBadge(l.reviewStatus)}
             </div>
           </div>
           <div><strong>Work Done:</strong> ${esc(l.workDone)}</div>
-          <div class="two-col">
-            <div class="subbox"><div class="st">What Was Learned</div>${esc(l.learned)}</div>
-            <div class="subbox"><div class="st">Outcome / Result</div>${esc(l.outcome)}</div>
+          <div class="rpt-two">
+            <div class="rpt-subbox"><div class="st">What Was Learned</div>${esc(l.learned)}</div>
+            <div class="rpt-subbox"><div class="st">Outcome / Result</div>${esc(l.outcome)}</div>
           </div>
-          ${l.mentorRemark ? `<div class="remark"><strong>Mentor Remark:</strong> ${esc(l.mentorRemark)}</div>` : ""}
+          ${l.mentorRemark ? `<div class="rpt-remark"><strong>Mentor Remark:</strong> ${esc(l.mentorRemark)}</div>` : ""}
           ${renderProofBlock(l)}
         </div>`;
     }).join("") : `<p style="color:#6b7280;">No work logs submitted yet.</p>`}
@@ -431,7 +308,7 @@ export function openIndividualPdfReport({ student, cfg, groups, tasks, attendanc
     <h2>Daily Learning Reflections (${feedbacks.length})</h2>
     ${feedbacks.length ? `
       <table>
-        <thead><tr><th>Date</th><th>Mood</th><th>Score</th><th>How Learned</th><th>Challenges & Resolution</th><th>Flag</th></tr></thead>
+        <thead><tr><th>Date</th><th>Mood</th><th>Score</th><th>How Learned</th><th>Challenges & Resolution</th></tr></thead>
         <tbody>
           ${feedbacks.map(f => `
             <tr>
@@ -439,21 +316,20 @@ export function openIndividualPdfReport({ student, cfg, groups, tasks, attendanc
               <td>${esc(f.mood)}</td>
               <td>${esc(f.learningScore)}/5</td>
               <td>${esc(f.howLearned)}</td>
-              <td><strong>Challenge:</strong> ${esc(f.challenges || "None")}<br/><strong>Tackled:</strong> ${esc(f.howTackled || "—")}</td>
-              <td>${f.needsHelp ? `<span class="badge red">Needs Help</span>` : "—"}</td>
+              <td><strong>Challenge:</strong> ${esc(f.challenges || "None")}<br/><strong>Tackled:</strong> ${esc(f.howTackled || "—")} ${f.needsHelp ? `<span class="rpt-badge red">Needs Help</span>` : ""}</td>
             </tr>`).join("")}
         </tbody>
       </table>` : `<p style="color:#6b7280;">No feedback reflections submitted yet.</p>`}
   `;
 
-  const html = buildReportDocument({
-    title: `${student.name} — OJT Individual Record`,
+  presentReport({
+    title: `${student.name} — OJT Record`,
     subtitle: `${student.stream || "OJT Student"} · ${student.college || cfg.orgName}`,
     filename,
     cfg,
-    bodyHtml
+    bodyHtml,
+    toast
   });
-  presentReport(html, filename, toast);
 }
 
 export function openGroupPdfReport({ group, cfg, members, tasks, attendance, workLogs, feedbacks, toast }) {
@@ -465,16 +341,16 @@ export function openGroupPdfReport({ group, cfg, members, tasks, attendance, wor
   const filename = `${safeFileSlug(group.name)}_Group_OJT_Report_${todayFileStamp()}`;
 
   const bodyHtml = `
-    <div class="kpi-grid">
-      <div class="kpi"><div class="label">Group Members</div><div class="val">${members.length}</div></div>
-      <div class="kpi"><div class="label">Combined Hours</div><div class="val">${formatHours(totalMins)}</div></div>
-      <div class="kpi"><div class="label">Tasks Completed</div><div class="val">${doneTasks}/${tasks.length}</div></div>
-      <div class="kpi"><div class="label">Total Work Proofs</div><div class="val">${workLogs.length}</div></div>
+    <div class="rpt-kpis">
+      <div class="rpt-kpi"><div class="label">Members</div><div class="val">${members.length}</div></div>
+      <div class="rpt-kpi"><div class="label">Hours</div><div class="val">${formatHours(totalMins)}</div></div>
+      <div class="rpt-kpi"><div class="label">Tasks Done</div><div class="val">${doneTasks}/${tasks.length}</div></div>
+      <div class="rpt-kpi"><div class="label">Proofs</div><div class="val">${workLogs.length}</div></div>
     </div>
 
-    <div class="info-grid">
+    <div class="rpt-info">
       <div><strong>Group Name:</strong> ${esc(group.name)}</div>
-      <div><strong>Track / Focus:</strong> ${esc(group.track || "General OJT")}</div>
+      <div><strong>Track:</strong> ${esc(group.track || "General OJT")}</div>
       <div style="grid-column:span 2;"><strong>Objective:</strong> ${esc(group.description || "—")}</div>
     </div>
 
@@ -498,7 +374,7 @@ export function openGroupPdfReport({ group, cfg, members, tasks, attendance, wor
               </tr>`;
           }).join("")}
         </tbody>
-      </table>` : `<p style="color:#6b7280;">No members assigned to this group.</p>`}
+      </table>` : `<p style="color:#6b7280;">No members assigned.</p>`}
 
     <h2>Assigned Tasks & Status (${tasks.length})</h2>
     ${tasks.length ? `
@@ -507,35 +383,35 @@ export function openGroupPdfReport({ group, cfg, members, tasks, attendance, wor
         <tbody>
           ${tasks.map(t => `
             <tr>
-              <td><strong>${esc(t.title)}</strong>${t.description ? `<div style="color:#4b5563; font-size:10.5px;">${esc(t.description)}</div>` : ""}</td>
-              <td><span class="badge ${t.priority === "High" ? "red" : ""}">${esc(t.priority)}</span></td>
+              <td><strong>${esc(t.title)}</strong>${t.description ? `<div style="color:#4b5563; font-size:10px;">${esc(t.description)}</div>` : ""}</td>
+              <td><span class="rpt-badge ${t.priority === "High" ? "red" : ""}">${esc(t.priority)}</span></td>
               <td>${esc(t.dueDate)}</td>
-              <td><span class="badge ${t.status === "Completed" ? "green" : t.status === "In Progress" ? "amber" : ""}">${esc(t.status)}</span></td>
+              <td><span class="rpt-badge ${t.status === "Completed" ? "green" : t.status === "In Progress" ? "amber" : ""}">${esc(t.status)}</span></td>
             </tr>`).join("")}
         </tbody>
       </table>` : `<p style="color:#6b7280;">No tasks assigned yet.</p>`}
 
-    <h2>Complete Group Work Timeline & Attached Proofs (${workLogs.length})</h2>
+    <h2>Complete Group Work Timeline & Proofs (${workLogs.length})</h2>
     ${workLogs.length ? workLogs.map((l, idx) => {
       const tsk = tasks.find(t => t.id === l.taskId);
       return `
-        <div class="entry">
-          <div class="entry-head">
+        <div class="rpt-entry">
+          <div class="rpt-entry-head">
             <div><strong>#${workLogs.length - idx} · ${esc(getStuName(l.studentId))}</strong> — ${esc(l.timestamp || l.date)}</div>
             <div>
-              ${tsk ? `<span class="badge indigo">${esc(tsk.title)}</span>` : ""}
+              ${tsk ? `<span class="rpt-badge indigo">${esc(tsk.title)}</span>` : ""}
               ${reviewBadge(l.reviewStatus)}
             </div>
           </div>
           <div><strong>Work Done:</strong> ${esc(l.workDone)}</div>
-          <div class="two-col">
-            <div class="subbox"><div class="st">What Was Learned</div>${esc(l.learned)}</div>
-            <div class="subbox"><div class="st">Outcome / Result</div>${esc(l.outcome)}</div>
+          <div class="rpt-two">
+            <div class="rpt-subbox"><div class="st">What Was Learned</div>${esc(l.learned)}</div>
+            <div class="rpt-subbox"><div class="st">Outcome / Result</div>${esc(l.outcome)}</div>
           </div>
-          ${l.mentorRemark ? `<div class="remark"><strong>Mentor Remark:</strong> ${esc(l.mentorRemark)}</div>` : ""}
+          ${l.mentorRemark ? `<div class="rpt-remark"><strong>Mentor Remark:</strong> ${esc(l.mentorRemark)}</div>` : ""}
           ${renderProofBlock(l)}
         </div>`;
-    }).join("") : `<p style="color:#6b7280;">No work logs submitted by this group yet.</p>`}
+    }).join("") : `<p style="color:#6b7280;">No work logs submitted yet.</p>`}
 
     <h2>Group Daily Feedback Reflections (${feedbacks.length})</h2>
     ${feedbacks.length ? `
@@ -548,18 +424,18 @@ export function openGroupPdfReport({ group, cfg, members, tasks, attendance, wor
               <td><strong>${esc(getStuName(f.studentId))}</strong></td>
               <td>${esc(f.mood)}</td>
               <td>${esc(f.learningScore)}/5</td>
-              <td>${esc(f.challenges || "None")} ${f.howTackled ? `→ ${esc(f.howTackled)}` : ""} ${f.needsHelp ? `<span class="badge red">Needs Help</span>` : ""}</td>
+              <td>${esc(f.challenges || "None")} ${f.howTackled ? `→ ${esc(f.howTackled)}` : ""} ${f.needsHelp ? `<span class="rpt-badge red">Needs Help</span>` : ""}</td>
             </tr>`).join("")}
         </tbody>
       </table>` : `<p style="color:#6b7280;">No feedback reflections submitted yet.</p>`}
   `;
 
-  const html = buildReportDocument({
-    title: `${group.name} — Whole Group OJT Report`,
-    subtitle: `Track: ${group.track || "General OJT"} · ${members.length} members · ${workLogs.length} attached proofs`,
+  presentReport({
+    title: `${group.name} — Group OJT Report`,
+    subtitle: `Track: ${group.track || "General OJT"} · ${members.length} members · ${workLogs.length} proofs`,
     filename,
     cfg,
-    bodyHtml
+    bodyHtml,
+    toast
   });
-  presentReport(html, filename, toast);
 }
