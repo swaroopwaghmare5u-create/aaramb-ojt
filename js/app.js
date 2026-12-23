@@ -25,7 +25,11 @@ function applyTheme(theme) {
 function toggleTheme() {
   const next = getTheme() === "light" ? "dark" : "light";
   applyTheme(next);
-  renderTopbar();
+  const btn = document.getElementById("btn-theme");
+  if (btn) {
+    btn.title = `Switch to ${next === "light" ? "Dark" : "Light"} Mode`;
+    btn.innerHTML = next === "light" ? ICONS.moon : ICONS.sun;
+  }
 }
 
 applyTheme(getTheme());
