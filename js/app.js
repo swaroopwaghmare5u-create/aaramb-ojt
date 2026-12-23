@@ -1,7 +1,7 @@
-import { getConfig, saveConfig, isDriveUrl, getDriveThumbnailUrl, getDriveViewUrl, hasValidFormUrl } from "./config.js?v=8";
-import { ICONS } from "./icons.js?v=8";
-import { API, isLiveMode, resetLocalDemoDB, hashPassword, backendVersionInfo } from "./api.js?v=8";
-import { openIndividualPdfReport, openGroupPdfReport } from "./pdfReport.js?v=8";
+import { getConfig, saveConfig, isDriveUrl, getDriveThumbnailUrl, getDriveViewUrl, hasValidFormUrl } from "./config.js?v=9";
+import { ICONS } from "./icons.js?v=9";
+import { API, isLiveMode, resetLocalDemoDB, hashPassword, backendVersionInfo, parseProofs, isSharedGroupLog, nowTimeHHMM } from "./api.js?v=9";
+import { openIndividualPdfReport, openGroupPdfReport } from "./pdfReport.js?v=9";
 
 const SESSION_KEY = "ojt_session_v2";
 const THEME_KEY = "ojt_theme_v1";
@@ -69,8 +69,10 @@ const state = {
   feedbackDateFilter: "",
   loading: false,
   pendingProof: null,
+  pendingProofs: [], // multi-file uploads array [{ type, dataUrl, url, name }]
   prefillGroupId: "",
   prefillTaskId: "",
+  prefillShared: false,
   driveStatus: null
 };
 
@@ -214,13 +216,15 @@ function downloadCSV(filename, rows) {
 function triggerIndividualPdf(studentId) {
   const student = getStudentById(studentId);
   if (!student) return;
+  const myGroups = getStudentGroups(student.id);
+  const myGroupIds = new Set(myGroups.map(g => g.id));
   openIndividualPdfReport({
     student,
     cfg: getConfig(),
-    groups: getStudentGroups(student.id),
+    groups: myGroups,
     tasks: state.db.tasks,
     attendance: state.db.attendance.filter(a => a.studentId === student.id),
-    workLogs: state.db.workLogs.filter(l => l.studentId === student.id),
+    workLogs: state.db.workLogs.filter(l => l.studentId === student.id || (isSharedGroupLog(l) && myGroupIds.has(l.groupId))),
     feedbacks: state.db.feedbacks.filter(f => f.studentId === student.id),
     toast
   });
@@ -348,7 +352,7 @@ function renderBottomNav() {
 
   if (state.session.role === "student") {
     const items = [
-      ["tasks", ICONS.clipboard, "Tasks"],
+      ["tasks", ICONS.clipboard, "Home"],
       ["worklog", ICONS.upload, "Work Log"],
       ["history", ICONS.clock, "History"]
     ];
@@ -691,13 +695,16 @@ function renderStudentPortal(root) {
   const targetMins = cfg.targetHours * 60;
   const pct = Math.min(100, Math.round((totalMins / targetMins) * 100));
   const myGroups = getStudentGroups(student.id);
-  const myLogsToday = state.db.workLogs.filter(l => l.studentId === student.id && l.date === todayStr()).length;
-  const notices = (state.db.notices || []).slice(0, 2);
+  const isHomeTab = state.studentTab === "tasks";
+  const myGroupIds = new Set(myGroups.map(g => g.id));
+  const myLogsToday = state.db.workLogs.filter(l =>
+    (l.studentId === student.id || (isSharedGroupLog(l) && myGroupIds.has(l.groupId))) && l.date === todayStr()
+  ).length;
 
   root.innerHTML = `
-    ${notices.map(n => `
+    ${isHomeTab ? notices.map(n => `
       <div class="notice-banner ${n.priority === "High" ? "high" : ""} stagger-in">
-        <div style="color:${n.priority === "High" ? "var(--rose)" : "#a5b4fc"}; margin-top:2px;">${ICONS.bell}</div>
+        <div style="color:${n.priority === "High" ? "var(--rose)" : "var(--accent)"}; margin-top:2px;">${ICONS.bell}</div>
         <div style="flex:1;">
           <div class="row-between">
             <strong style="font-size:13.5px;">${esc(n.title)}</strong>
@@ -705,78 +712,88 @@ function renderStudentPortal(root) {
           </div>
           ${n.body ? `<div style="font-size:12.5px; color:var(--text-muted); margin-top:2px;">${esc(n.body)}</div>` : ""}
         </div>
-      </div>`).join("")}
+      </div>`).join("") : ""}
 
-    <!-- Profile Strip -->
-    <div class="row-between" style="margin-bottom: 14px;">
-      <div class="row">
-        <div class="avatar" style="width:38px;height:38px;">${esc(initials(student.name))}</div>
-        <div>
-          <strong style="font-size:15px;">${esc(student.name)}</strong>
-          <div style="font-size:12px; color:var(--text-muted);">${esc(student.stream || "OJT Student")} · ${esc(student.college || cfg.orgName)}</div>
+    ${isHomeTab ? `
+      <!-- Profile Strip -->
+      <div class="row-between" style="margin-bottom: 14px;">
+        <div class="row">
+          <div class="avatar" style="width:38px;height:38px;">${esc(initials(student.name))}</div>
+          <div>
+            <strong style="font-size:15px;">${esc(student.name)}</strong>
+            <div style="font-size:12px; color:var(--text-muted);">${esc(student.stream || "OJT Student")} · ${esc(student.college || cfg.orgName)}</div>
+          </div>
+        </div>
+        <div class="row">
+          ${myGroups.length
+            ? myGroups.map(g => `<span class="badge badge-accent">${ICONS.layers} ${esc(g.name)}</span>`).join("")
+            : `<span class="badge badge-neutral">No Group Yet</span>`}
+          <button class="btn btn-sm" id="btn-my-pdf">${ICONS.fileText} My PDF</button>
         </div>
       </div>
-      <div class="row">
-        ${myGroups.length
-          ? myGroups.map(g => `<span class="badge badge-accent">${ICONS.layers} ${esc(g.name)}</span>`).join("")
-          : `<span class="badge badge-neutral">No Group Assigned Yet</span>`}
-        <button class="btn btn-sm" id="btn-my-pdf">${ICONS.fileText} My PDF Report</button>
-      </div>
-    </div>
 
-    <!-- Hero Attendance Check-In / Check-Out Card -->
-    <section class="hero-card stagger-in">
-      <div class="row-between" style="align-items: flex-start; gap: 18px;">
-        <div style="flex: 1; min-width: 240px;">
-          <div class="row" style="margin-bottom: 8px;">
+      <!-- Hero Attendance Check-In / Check-Out Poster (HOME ONLY) -->
+      <section class="hero-card stagger-in" style="margin-bottom:16px;">
+        <div class="row-between" style="align-items: flex-start; gap: 18px;">
+          <div style="flex: 1; min-width: 220px;">
+            <div class="row" style="margin-bottom: 8px;">
+              ${isCheckedIn
+                ? `<span class="badge badge-emerald"><span class="pulse-dot"></span> Checked In at ${esc(todayRec.checkIn)}</span>`
+                : isDoneToday
+                ? `<span class="badge badge-accent">${ICONS.checkCircle} Done (${esc(todayRec.checkIn)} – ${esc(todayRec.checkOut)})</span>`
+                : `<span class="badge badge-neutral">${ICONS.clock} Not Checked In</span>`}
+              <span class="badge badge-neutral">${esc(todayStr())}</span>
+            </div>
+
+            <div class="live-clock" id="live-clock-display">
+              ${new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true })}
+            </div>
+
             ${isCheckedIn
-              ? `<span class="badge badge-emerald"><span class="pulse-dot"></span> Checked In at ${esc(todayRec.checkIn)}</span>`
-              : isDoneToday
-              ? `<span class="badge badge-accent">${ICONS.checkCircle} Day Completed (${esc(todayRec.checkIn)} – ${esc(todayRec.checkOut)})</span>`
-              : `<span class="badge badge-neutral">${ICONS.clock} Not Checked In Today</span>`}
-            <span class="badge badge-neutral">${esc(todayStr())}</span>
+              ? `<div style="margin-top:6px; color:var(--emerald); font-weight:600; font-size:13.5px;">
+                  Active Session: <span id="active-session-timer" data-checkin="${esc(todayRec.checkIn)}">${calcElapsedSince(todayRec.checkIn)}</span>
+                 </div>`
+              : `<div style="margin-top:6px; color:var(--text-muted); font-size:13px;">
+                  ${esc(student.email || student.phone || "OJT Member")} · ${esc(student.area || "Active")}
+                 </div>`}
           </div>
 
-          <div class="live-clock" id="live-clock-display">
-            ${new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true })}
+          <div class="row" style="gap: 10px; width:100%;">
+            ${!isCheckedIn
+              ? `<button class="btn btn-emerald btn-lg" id="btn-checkin">${ICONS.login} Check In Now</button>`
+              : `<button class="btn btn-rose btn-lg" id="btn-checkout">${ICONS.logout} Check Out & Feedback</button>`}
           </div>
-
-          ${isCheckedIn
-            ? `<div style="margin-top:6px; color:var(--emerald); font-weight:600; font-size:13.5px;">
-                Active Session: <span id="active-session-timer" data-checkin="${esc(todayRec.checkIn)}">${calcElapsedSince(todayRec.checkIn)}</span>
-               </div>`
-            : `<div style="margin-top:6px; color:var(--text-muted); font-size:13px;">
-                ${esc(student.email || student.phone || "OJT Member")} · ${esc(student.area || "Active")}
-               </div>`}
         </div>
 
-        <div class="row" style="gap: 10px;">
-          ${!isCheckedIn
-            ? `<button class="btn btn-emerald btn-lg" id="btn-checkin">${ICONS.login} Check In Now</button>`
-            : `<button class="btn btn-rose btn-lg" id="btn-checkout">${ICONS.logout} Check Out & Feedback</button>`}
+        <div style="margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border);">
+          <div class="row-between" style="margin-bottom: 7px; font-size: 12.5px;">
+            <span style="color: var(--text-muted); font-weight: 600;">OJT Progress (${cfg.targetHours}h)</span>
+            <span><strong>${formatHours(totalMins)}</strong> / ${cfg.targetHours}h (${pct}%) · <strong>${myLogsToday}</strong> today</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" style="width: ${pct}%;"></div>
+          </div>
         </div>
+      </section>
+    ` : `
+      <div class="section-head" style="margin-bottom:14px;">
+        <div>
+          <h2 class="section-title">${state.studentTab === "worklog" ? "Work Log & Proofs" : "Attendance & History"}</h2>
+          <p class="section-sub">${esc(student.name)} · ${formatHours(totalMins)} / ${cfg.targetHours}h completed</p>
+        </div>
+        <button class="btn btn-sm" id="btn-my-pdf">${ICONS.fileText} My PDF</button>
       </div>
-
-      <div style="margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border);">
-        <div class="row-between" style="margin-bottom: 7px; font-size: 12.5px;">
-          <span style="color: var(--text-muted); font-weight: 600;">OJT Hours Completed (${cfg.targetHours}h Target)</span>
-          <span><strong>${formatHours(totalMins)}</strong> / ${cfg.targetHours}h (${pct}%) · <strong>${myLogsToday}</strong> proof${myLogsToday === 1 ? "" : "s"} today</span>
-        </div>
-        <div class="progress-track">
-          <div class="progress-fill" style="width: ${pct}%;"></div>
-        </div>
-      </div>
-    </section>
+    `}
 
     <nav class="tabs">
       <button class="tab-btn ${state.studentTab === "tasks" ? "active" : ""}" data-stab="tasks">
-        ${ICONS.clipboard} My Group & Tasks
+        ${ICONS.clipboard} Home
       </button>
       <button class="tab-btn ${state.studentTab === "worklog" ? "active" : ""}" data-stab="worklog">
-        ${ICONS.upload} Log Daily Work & Proof
+        ${ICONS.upload} Work Log
       </button>
       <button class="tab-btn ${state.studentTab === "history" ? "active" : ""}" data-stab="history">
-        ${ICONS.clock} My Attendance & History
+        ${ICONS.clock} History
       </button>
     </nav>
 
@@ -787,16 +804,23 @@ function renderStudentPortal(root) {
 
   const btnIn = root.querySelector("#btn-checkin");
   if (btnIn) {
-    btnIn.onclick = async () => {
-      try {
-        btnIn.disabled = true;
-        state.db = await API.checkIn(student.id);
-        toast(`Checked in at ${new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}`, "success");
-        render();
-      } catch (err) {
-        toast(err.message, "error");
-        btnIn.disabled = false;
-      }
+    btnIn.onclick = () => {
+      // INSTANT optimistic UI update (zero network wait!)
+      const checkInTime = nowTimeHHMM();
+      const tempId = `OPT_${Date.now()}`;
+      const optimisticRec = { id: tempId, studentId: student.id, date: todayStr(), checkIn: checkInTime, checkOut: "", durationMins: 0, status: "Active" };
+      state.db.attendance.unshift(optimisticRec);
+      toast(`Checked in at ${new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}`, "success");
+      render();
+
+      // Background sync to Google Sheet
+      API.checkIn(student.id)
+        .then(freshDb => { state.db = freshDb; render(); })
+        .catch(err => {
+          state.db.attendance = state.db.attendance.filter(a => a.id !== tempId);
+          toast(err.message || "Check-in sync failed — please retry", "error");
+          render();
+        });
     };
   }
 
@@ -897,6 +921,7 @@ function renderStudentTasksTab(container, student, myGroups) {
     btn.onclick = () => {
       state.prefillGroupId = btn.dataset.groupId;
       state.prefillTaskId = btn.dataset.taskId;
+      state.prefillShared = true;
       state.studentTab = "worklog";
       render();
     };
@@ -906,13 +931,17 @@ function renderStudentTasksTab(container, student, myGroups) {
 function renderStudentWorkLogTab(container, student, myGroups) {
   const groupIds = myGroups.map(g => g.id);
   const myTasks = state.db.tasks.filter(t => groupIds.includes(t.groupId));
-  const myRecent = state.db.workLogs.filter(l => l.studentId === student.id).slice(0, 8);
+  const myRecent = state.db.workLogs.filter(l =>
+    l.studentId === student.id || (isSharedGroupLog(l) && groupIds.includes(l.groupId))
+  ).slice(0, 12);
+
+  state.pendingProofs = [];
 
   container.innerHTML = `
     <div class="grid-2" style="align-items: start;">
       <form class="card stack stagger-in" id="worklog-form">
         <div class="row-between">
-          <h3 style="margin:0; font-size:16px;">Submit Daily Work & Proof</h3>
+          <h3 style="margin:0; font-size:16px;">Log Work & Upload Proofs</h3>
           <span class="badge badge-accent">${esc(todayStr())}</span>
         </div>
 
@@ -925,7 +954,7 @@ function renderStudentWorkLogTab(container, student, myGroups) {
             </select>
           </div>
           <div class="field">
-            <label>Related Assigned Task</label>
+            <label>Related Task</label>
             <select id="wl-task">
               <option value="">General Daily Activity</option>
               ${myTasks.map(t => `<option value="${esc(t.id)}" ${state.prefillTaskId === t.id ? "selected" : ""}>${esc(t.title)}</option>`).join("")}
@@ -933,101 +962,165 @@ function renderStudentWorkLogTab(container, student, myGroups) {
           </div>
         </div>
 
+        <label class="shared-toggle" id="shared-group-wrap" style="${myGroups.length ? "" : "display:none;"}">
+          <input type="checkbox" id="wl-shared" ${state.prefillShared && state.prefillGroupId ? "checked" : ""} />
+          <div>
+            <strong>Upload once for whole group</strong>
+            <span>Saves storage & time — every member of the selected group automatically gets this work log and attached proof(s).</span>
+          </div>
+        </label>
+
         <div class="field">
           <label>1. What did you do today? *</label>
           <textarea id="wl-done" required placeholder="Describe the exact tasks completed today..."></textarea>
         </div>
 
         <div class="field">
-          <label>2. What did you learn from this work? *</label>
-          <textarea id="wl-learned" required placeholder="Key skills, tools, concepts, or practical insights learned..."></textarea>
+          <label>2. What did you learn? *</label>
+          <textarea id="wl-learned" required placeholder="Key skills, tools, or insights learned..."></textarea>
         </div>
 
         <div class="field">
-          <label>3. What was the measurable outcome / result? *</label>
-          <textarea id="wl-outcome" required placeholder="e.g., Completed 15 student records, fixed 3 PCs, scheduled 10 calls..."></textarea>
+          <label>3. Outcome / Result *</label>
+          <textarea id="wl-outcome" required placeholder="e.g., Completed 15 student records, fixed 3 PCs..."></textarea>
         </div>
 
         <div class="field">
-          <label>4. Proof of Work (Uploads directly to Google Drive <code>OJT_Work_Proofs</code>)</label>
+          <label>4. Proof Files & Links (Multi-file supported)</label>
           <div class="dropzone" id="proof-dropzone">
-            <input type="file" id="wl-file" accept="image/*,.pdf" style="display:none;" />
+            <input type="file" id="wl-file" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip" multiple style="display:none;" />
             <div style="color:var(--text-muted); font-size:13px;">
-              ${ICONS.image} <strong>Tap to upload photo/screenshot proof</strong> (auto-compressed & saved to Google Drive)
+              ${ICONS.image} <strong>Tap to select one or multiple files</strong> (photos, PDFs, docs, sheets)
             </div>
-            <div id="proof-preview-area"></div>
           </div>
-          <input type="url" id="wl-url" placeholder="Or paste Google Drive / Sheet / Canva / GitHub link..." style="margin-top:6px;" />
+          <div id="proof-preview-area"></div>
+          <div class="add-more-row">
+            <button type="button" class="btn btn-sm" id="btn-add-more-files">${ICONS.plus} Add More Files</button>
+          </div>
+          <textarea id="wl-url" rows="2" placeholder="Or paste one or more links (one per line)..." style="margin-top:8px; min-height:54px;"></textarea>
         </div>
 
         <button type="submit" class="btn btn-primary btn-lg" id="btn-submit-work">
-          ${ICONS.checkCircle} Save Daily Work & Proof
+          ${ICONS.checkCircle} Save Work & Proofs
         </button>
       </form>
 
       <div class="card stack stagger-in">
         <div class="row-between">
-          <h3 style="margin:0; font-size:16px;">My Recent Work Logs</h3>
+          <h3 style="margin:0; font-size:16px;">My & Group Recent Logs</h3>
           <span class="badge badge-neutral">${myRecent.length} shown</span>
         </div>
         ${myRecent.length
           ? `<div class="timeline">${myRecent.map(l => renderWorkLogCard(l, false)).join("")}</div>`
-          : `<div class="empty-state">No work logs submitted yet. Log your first proof on the left!</div>`}
+          : `<div class="empty-state modern-empty"><div class="empty-glyph">${ICONS.upload}</div><h3>No work logs yet</h3><p>Submit your first daily log and proof files on the left.</p></div>`}
       </div>
     </div>
   `;
 
   state.prefillGroupId = "";
   state.prefillTaskId = "";
-  state.pendingProof = null;
+  state.prefillShared = false;
 
   const dropzone = container.querySelector("#proof-dropzone");
   const fileInput = container.querySelector("#wl-file");
   const previewArea = container.querySelector("#proof-preview-area");
+  const addMoreBtn = container.querySelector("#btn-add-more-files");
+  const grpSelect = container.querySelector("#wl-group");
+  const sharedChk = container.querySelector("#wl-shared");
 
-  dropzone.onclick = e => { if (e.target.tagName !== "IMG") fileInput.click(); };
-  fileInput.onchange = async () => {
-    const file = fileInput.files[0];
-    if (!file) return;
-    try {
-      const compressed = await compressImageFile(file);
-      state.pendingProof = compressed;
-      previewArea.innerHTML = compressed.type === "image"
-        ? `<img src="${compressed.dataUrl}" class="proof-thumb" alt="Proof preview" /><div style="font-size:11.5px; color:var(--emerald); margin-top:4px;">Ready: ${esc(compressed.name)}</div>`
-        : `<div class="badge badge-emerald" style="margin-top:8px;">Attached: ${esc(compressed.name)}</div>`;
-    } catch (err) {
-      toast(err.message, "error");
+  grpSelect.onchange = () => {
+    if (!grpSelect.value) sharedChk.checked = false;
+  };
+  sharedChk.onchange = () => {
+    if (sharedChk.checked && !grpSelect.value && myGroups[0]) {
+      grpSelect.value = myGroups[0].id;
     }
   };
+
+  function renderPendingPreviews() {
+    if (!state.pendingProofs.length) {
+      previewArea.innerHTML = "";
+      return;
+    }
+    previewArea.innerHTML = `
+      <div class="proof-grid">
+        ${state.pendingProofs.map((p, idx) => `
+          <div class="proof-chip">
+            ${p.type === "image" && p.dataUrl
+              ? `<img src="${p.dataUrl}" alt="${esc(p.name)}" />`
+              : `<div class="proof-chip-file">${ICONS.fileText}<span>${esc((p.name.split(".").pop() || "FILE").toUpperCase())}</span></div>`}
+            <div class="proof-chip-name">${esc(p.name)}</div>
+            <button type="button" class="proof-chip-rm" data-rm-idx="${idx}" title="Remove">×</button>
+          </div>`).join("")}
+      </div>
+      <div style="font-size:11.5px; color:var(--emerald); margin-top:6px;">${state.pendingProofs.length} file${state.pendingProofs.length === 1 ? "" : "s"} ready to upload</div>
+    `;
+    previewArea.querySelectorAll("[data-rm-idx]").forEach(btn => {
+      btn.onclick = () => {
+        state.pendingProofs.splice(Number(btn.dataset.rmIdx), 1);
+        renderPendingPreviews();
+      };
+    });
+  }
+
+  async function handlePickedFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    for (const file of files) {
+      try {
+        const compressed = await compressImageFile(file);
+        state.pendingProofs.push(compressed);
+      } catch (err) {
+        toast(`${file.name}: ${err.message}`, "error");
+      }
+    }
+    renderPendingPreviews();
+    fileInput.value = "";
+  }
+
+  dropzone.onclick = () => fileInput.click();
+  addMoreBtn.onclick = () => fileInput.click();
+  fileInput.onchange = () => handlePickedFiles(fileInput.files);
 
   container.querySelector("#worklog-form").onsubmit = async e => {
     e.preventDefault();
     const btn = container.querySelector("#btn-submit-work");
-    const urlVal = container.querySelector("#wl-url").value.trim();
+    const linkLines = container.querySelector("#wl-url").value
+      .split(/\r?\n/)
+      .map(s => s.trim())
+      .filter(Boolean);
+    const linkItems = linkLines.map((u, i) => ({
+      type: "link",
+      url: u,
+      viewUrl: u,
+      name: linkLines.length > 1 ? `Link ${i + 1}` : "External Proof Link"
+    }));
+    const allProofs = [...state.pendingProofs, ...linkItems];
+    const selectedGroup = container.querySelector("#wl-group").value;
+    const isShared = Boolean(container.querySelector("#wl-shared").checked && selectedGroup);
+
     const payload = {
       studentId: student.id,
-      groupId: container.querySelector("#wl-group").value,
+      groupId: selectedGroup,
       taskId: container.querySelector("#wl-task").value,
       workDone: container.querySelector("#wl-done").value.trim(),
       learned: container.querySelector("#wl-learned").value.trim(),
       outcome: container.querySelector("#wl-outcome").value.trim(),
-      proofType: state.pendingProof ? state.pendingProof.type : urlVal ? "link" : "none",
-      proofDataUrl: state.pendingProof ? state.pendingProof.dataUrl : "",
-      proofUrl: urlVal,
-      proofName: state.pendingProof ? state.pendingProof.name : urlVal ? "External Proof Link" : ""
+      sharedWithGroup: isShared,
+      proofs: allProofs
     };
 
     try {
       btn.disabled = true;
-      btn.textContent = "Uploading to Google Drive...";
+      btn.textContent = allProofs.length > 1 ? `Uploading ${allProofs.length} files...` : "Saving...";
       state.db = await API.submitWorkLog(payload);
-      state.pendingProof = null;
-      toast("Daily work & proof saved to Google Drive!", "success");
+      state.pendingProofs = [];
+      toast(isShared ? "Shared with your whole group!" : "Work & proofs saved!", "success");
       render();
     } catch (err) {
       toast(err.message, "error");
       btn.disabled = false;
-      btn.innerHTML = `${ICONS.checkCircle} Save Daily Work & Proof`;
+      btn.innerHTML = `${ICONS.checkCircle} Save Work & Proofs`;
     }
   };
 
@@ -1655,22 +1748,30 @@ function renderWorkLogCard(log, allowReview = false) {
       ? `<span class="badge badge-rose">Needs Revision</span>`
       : `<span class="badge badge-amber">Pending Review</span>`;
 
+  const proofItems = parseProofs(log);
+  const shared = isSharedGroupLog(log);
   let proofHtml = "";
-  if (log.proofUrl) {
-    const isBase64Img = log.proofUrl.startsWith("data:image");
-    const drive = isDriveUrl(log.proofUrl);
-    const viewHref = drive ? getDriveViewUrl(log.proofUrl) : log.proofUrl;
-    const isDirectImg = isBase64Img || log.proofType === "image" || drive || /\.(jpg|jpeg|png|webp|gif)(\?|$)/i.test(log.proofUrl);
-
-    if (isDirectImg && !log.proofUrl.startsWith("data:application/pdf")) {
-      const thumbSrc = drive ? getDriveThumbnailUrl(log.proofUrl, 1200) : log.proofUrl;
-      proofHtml = `
-        <img src="${esc(thumbSrc)}" class="proof-thumb proof-zoom" data-view-url="${esc(viewHref)}" alt="${esc(log.proofName || "Work proof")}" onerror="this.style.display='none';" />
-        ${!isBase64Img ? `<a class="btn btn-sm" style="margin-top:7px;" href="${esc(viewHref)}" target="_blank" rel="noopener">${ICONS.external} Open in Google Drive: ${esc(log.proofName || "Proof")}</a>` : ""}
-      `;
-    } else {
-      proofHtml = `<a class="btn btn-sm" style="margin-top:9px;" href="${esc(viewHref)}" target="_blank" rel="noopener">${ICONS.link} View Proof: ${esc(log.proofName || "Open Link")}</a>`;
-    }
+  if (proofItems.length) {
+    const imgs = [];
+    const links = [];
+    proofItems.forEach(item => {
+      const pUrl = String(item.url ?? "");
+      if (!pUrl) return;
+      const isBase64Img = pUrl.startsWith("data:image");
+      const drive = isDriveUrl(pUrl);
+      const viewHref = drive ? getDriveViewUrl(pUrl) : (item.viewUrl || pUrl);
+      const isDirectImg = isBase64Img || item.type === "image" || drive || /\.(jpg|jpeg|png|webp|gif)(\?|$)/i.test(pUrl);
+      if (isDirectImg && !pUrl.startsWith("data:application/pdf")) {
+        const thumbSrc = drive ? getDriveThumbnailUrl(pUrl, 1200) : pUrl;
+        imgs.push(`<img src="${esc(thumbSrc)}" class="proof-thumb proof-zoom" data-view-url="${esc(viewHref)}" alt="${esc(item.name || "Work proof")}" onerror="this.style.display='none';" />`);
+        if (!isBase64Img) {
+          links.push(`<a class="btn btn-sm" href="${esc(viewHref)}" target="_blank" rel="noopener">${ICONS.external} ${esc(item.name || "Drive File")}</a>`);
+        }
+      } else {
+        links.push(`<a class="btn btn-sm" href="${esc(viewHref)}" target="_blank" rel="noopener">${ICONS.link} ${esc(item.name || "Open Proof")}</a>`);
+      }
+    });
+    proofHtml = `${imgs.length ? `<div class="${imgs.length > 1 ? "proof-gallery" : ""}">${imgs.join("")}</div>` : ""}${links.length ? `<div class="row" style="margin-top:8px; gap:6px;">${links.join("")}</div>` : ""}`;
   }
 
   return `
@@ -1684,6 +1785,7 @@ function renderWorkLogCard(log, allowReview = false) {
           </div>
         </div>
         <div class="row">
+          ${shared ? `<span class="badge badge-accent">${ICONS.users} Group Proof</span>` : ""}
           ${grp ? `<span class="badge badge-accent">${esc(grp.name)}</span>` : ""}
           ${task ? `<span class="badge badge-neutral">${esc(task.title)}</span>` : ""}
           ${revBadge}
@@ -1930,25 +2032,138 @@ function openFeedbackCheckoutModal(student, performCheckout = true) {
       panel.querySelectorAll(".score-btn").forEach(x => x.classList.toggle("btn-primary", x === b));
     };
   });
-  panel.querySelector("#fb-form").onsubmit = async e => {
+  panel.querySelector("#fb-form").onsubmit = e => {
     e.preventDefault();
-    const btn = panel.querySelector("#btn-save-fb");
+    const payload = {
+      studentId: student.id, performCheckout, mood: selectedMood, learningScore: selectedScore,
+      howLearned: panel.querySelector("#fb-learned").value.trim(),
+      challenges: panel.querySelector("#fb-challenges").value.trim(),
+      howTackled: panel.querySelector("#fb-tackled").value.trim(),
+      needsHelp: panel.querySelector("#fb-help").checked
+    };
+    const outTime = nowTimeHHMM();
+    // Instant optimistic UI update
+    const prevAttendance = state.db.attendance.map(a => ({ ...a }));
+    const prevFeedbacks = [...state.db.feedbacks];
+    if (performCheckout) {
+      const act = state.db.attendance.find(a => a.studentId === student.id && a.date === todayStr() && a.status === "Active");
+      if (act) { act.checkOut = outTime; act.status = "Completed"; }
+    }
+    state.db.feedbacks.unshift({
+      id: `OPT_FB_${Date.now()}`,
+      studentId: student.id,
+      date: todayStr(),
+      timestamp: `${todayStr()} ${outTime}`,
+      mood: payload.mood,
+      learningScore: payload.learningScore,
+      howLearned: payload.howLearned,
+      challenges: payload.challenges,
+      howTackled: payload.howTackled,
+      needsHelp: payload.needsHelp
+    });
+    closeModal();
+    toast(performCheckout ? "Checked out & reflection saved!" : "Reflection saved!", "success");
+    render();
+
+    API.checkOutWithFeedback(payload)
+      .then(freshDb => { state.db = freshDb; render(); })
+      .catch(err => {
+        state.db.attendance = prevAttendance;
+        state.db.feedbacks = prevFeedbacks;
+        toast(err.message || "Sync failed — please retry", "error");
+        render();
+      });
+  };
+}
+
+function openGroupUploadModal(grp) {
+  let filesArr = [];
+  const members = (grp.memberIds || []).map(getStudentById).filter(Boolean);
+  const uploaderId = state.session?.role === "student" ? state.session.studentId : (members[0]?.id || state.db.students[0]?.id || "ADMIN");
+  const tasks = state.db.tasks.filter(t => t.groupId === grp.id);
+
+  const panel = openModal(`
+    <div class="row-between" style="margin-bottom:12px;">
+      <div>
+        <h3 style="margin:0;">Upload Shared Group Files</h3>
+        <div style="font-size:12.5px; color:var(--text-muted);">${esc(grp.name)} · 1 upload shared across all ${members.length} member${members.length === 1 ? "" : "s"}</div>
+      </div>
+      <button class="btn btn-sm btn-ghost modal-close">${ICONS.x}</button>
+    </div>
+    <form id="grp-upload-form" class="stack">
+      <div class="field">
+        <label>Related Task (Optional)</label>
+        <select id="gu-task">
+          <option value="">General Group Work</option>
+          ${tasks.map(t => `<option value="${esc(t.id)}">${esc(t.title)}</option>`).join("")}
+        </select>
+      </div>
+      <div class="field"><label>Title / What this group completed *</label><textarea id="gu-done" required placeholder="Describe the shared work completed by the group..."></textarea></div>
+      <div class="grid-2">
+        <div class="field"><label>Key Learning</label><input type="text" id="gu-learned" placeholder="What the group learned" /></div>
+        <div class="field"><label>Outcome</label><input type="text" id="gu-outcome" placeholder="Final deliverable / result" /></div>
+      </div>
+      <div class="field">
+        <label>Attach Multiple Files (Photos, PDFs, Docs, Sheets)</label>
+        <div class="dropzone" id="gu-drop">
+          <input type="file" id="gu-file" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip" multiple style="display:none;" />
+          <div style="color:var(--text-muted); font-size:13px;">${ICONS.upload} <strong>Tap to pick one or multiple files</strong></div>
+        </div>
+        <div id="gu-preview"></div>
+        <textarea id="gu-links" rows="2" placeholder="Or paste links (one per line)..." style="margin-top:8px; min-height:52px;"></textarea>
+      </div>
+      <button type="submit" class="btn btn-primary btn-lg" id="gu-submit">${ICONS.upload} Share Files with Whole Group</button>
+    </form>
+  `);
+
+  const fi = panel.querySelector("#gu-file");
+  const prev = panel.querySelector("#gu-preview");
+  panel.querySelector("#gu-drop").onclick = () => fi.click();
+
+  function drawPrev() {
+    prev.innerHTML = filesArr.length ? `<div class="proof-grid">${filesArr.map((f, i) => `
+      <div class="proof-chip">
+        ${f.type === "image" && f.dataUrl ? `<img src="${f.dataUrl}" alt="${esc(f.name)}" />` : `<div class="proof-chip-file">${ICONS.fileText}<span>FILE</span></div>`}
+        <div class="proof-chip-name">${esc(f.name)}</div>
+        <button type="button" class="proof-chip-rm" data-grm="${i}">×</button>
+      </div>`).join("")}</div>` : "";
+    prev.querySelectorAll("[data-grm]").forEach(b => b.onclick = () => { filesArr.splice(Number(b.dataset.grm), 1); drawPrev(); });
+  }
+
+  fi.onchange = async () => {
+    for (const f of Array.from(fi.files || [])) {
+      try { filesArr.push(await compressImageFile(f)); } catch (err) { toast(err.message, "error"); }
+    }
+    drawPrev();
+    fi.value = "";
+  };
+
+  panel.querySelector("#grp-upload-form").onsubmit = async e => {
+    e.preventDefault();
+    const btn = panel.querySelector("#gu-submit");
+    const links = panel.querySelector("#gu-links").value.split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+      .map((u, i) => ({ type: "link", url: u, viewUrl: u, name: linksLabel(i) }));
+    function linksLabel(i) { return `Link ${i + 1}`; }
     try {
       btn.disabled = true;
-      btn.textContent = "Submitting...";
-      state.db = await API.checkOutWithFeedback({
-        studentId: student.id, performCheckout, mood: selectedMood, learningScore: selectedScore,
-        howLearned: panel.querySelector("#fb-learned").value.trim(),
-        challenges: panel.querySelector("#fb-challenges").value.trim(),
-        howTackled: panel.querySelector("#fb-tackled").value.trim(),
-        needsHelp: panel.querySelector("#fb-help").checked
+      btn.textContent = "Uploading shared files...";
+      state.db = await API.submitWorkLog({
+        studentId: uploaderId,
+        groupId: grp.id,
+        taskId: panel.querySelector("#gu-task").value,
+        workDone: panel.querySelector("#gu-done").value.trim(),
+        learned: panel.querySelector("#gu-learned").value.trim() || "Collaborative group work",
+        outcome: panel.querySelector("#gu-outcome").value.trim() || "Shared deliverable uploaded",
+        sharedWithGroup: true,
+        proofs: [...filesArr, ...links]
       });
-      closeModal();
-      toast(performCheckout ? "Checked out & daily feedback saved!" : "Daily feedback saved!", "success");
+      toast(`Shared with all ${members.length} group members!`, "success");
       render();
+      openGroupInspectorModal();
     } catch (err) {
       toast(err.message, "error");
       btn.disabled = false;
+      btn.innerHTML = `${ICONS.upload} Share Files with Whole Group`;
     }
   };
 }
@@ -2118,9 +2333,10 @@ function openGroupInspectorModal() {
         <p style="margin:4px 0 0; color:var(--text-muted); font-size:13px;">${esc(grp.description)}</p>
       </div>
       <div class="row">
-        <button class="btn btn-sm btn-emerald" id="insp-pdf-group">${ICONS.fileText} Group PDF w/ Proofs</button>
+        <button class="btn btn-sm btn-primary" id="insp-upload-group">${ICONS.upload} Upload Group Files</button>
+        <button class="btn btn-sm btn-emerald" id="insp-pdf-group">${ICONS.fileText} Group PDF</button>
         <button class="btn btn-sm" id="insp-edit-members">${ICONS.edit} Edit</button>
-        <button class="btn btn-sm btn-primary" id="insp-add-task">${ICONS.plus} Assign Work</button>
+        <button class="btn btn-sm" id="insp-add-task">${ICONS.plus} Task</button>
         <button class="btn btn-sm btn-rose" id="insp-del-group" title="Delete Group">${ICONS.trash}</button>
         <button class="btn btn-sm btn-ghost modal-close">${ICONS.x}</button>
       </div>
@@ -2135,6 +2351,7 @@ function openGroupInspectorModal() {
     <div id="group-insp-body"></div>
   `, true);
 
+  panel.querySelector("#insp-upload-group").onclick = () => openGroupUploadModal(grp);
   panel.querySelector("#insp-pdf-group").onclick = () => triggerGroupPdf(grp.id);
   panel.querySelector("#insp-edit-members").onclick = () => openCreateGroupModal(grp);
   panel.querySelector("#insp-add-task").onclick = () => openAssignTaskModal(grp.id, true);

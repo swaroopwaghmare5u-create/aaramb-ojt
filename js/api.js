@@ -325,7 +325,30 @@ function isUnknownActionError(err) {
   return Boolean(err && /unknown (post|get) action/i.test(String(err.message || "")));
 }
 
-function nowTimeHHMM() {
+export function parseProofs(log) {
+  if (Array.isArray(log?.proofs) && log.proofs.length) return log.proofs;
+  const raw = String(log?.proofUrl ?? "").trim();
+  if (!raw) return [];
+  if (raw.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed.filter(x => x && x.url);
+    } catch {}
+  }
+  return [{
+    type: String(log?.proofType || "link").replace(/^shared_/, ""),
+    url: raw,
+    viewUrl: String(log?.proofViewUrl || raw),
+    name: String(log?.proofName || "Work Proof")
+  }];
+}
+
+export function isSharedGroupLog(log) {
+  const pt = String(log?.proofType || "");
+  return Boolean(log?.sharedWithGroup || pt.startsWith("shared_"));
+}
+
+export function nowTimeHHMM() {
   const d = new Date();
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
@@ -464,13 +487,106 @@ export const API = {
     });
   },
 
+  async uploadFileToDrive(fileObj) {
+    if (isLiveMode()) {
+      const res = await fetch(getConfig().gasWebAppUrl, {
+        method: "POST",
+        redirect: "follow",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({ action: "uploadProofOnly", payload: fileObj })
+      });
+      if (!res.ok) throw new Error(`Upload failed (${res.status})`);
+      const data = await res.json();
+      if (data.ok && data.file) return data.file;
+      if (isUnknownActionError(new Error(data.error || ""))) {
+        return { type: fileObj.type || "image", url: fileObj.dataUrl, viewUrl: fileObj.dataUrl, name: fileObj.name || "Proof", needsV3: true };
+      }
+      throw new Error(data.error || "Upload failed");
+    }
+    return { type: fileObj.type || "image", url: fileObj.dataUrl, viewUrl: fileObj.dataUrl, name: fileObj.name || "Proof" };
+  },
+
   async submitWorkLog(payload) {
     const date = todayStr();
     const time = nowTimeHHMM();
+    const rawProofs = Array.isArray(payload.proofs) ? payload.proofs : [];
+    const isShared = Boolean(payload.sharedWithGroup && payload.groupId);
+
     if (isLiveMode()) {
-      return applyOverlays(await callGAS("submitWorkLog", { ...payload, date, timestamp: `${date} ${time}` }));
+      // Single file / link fast path (100% compatible with both v2 & v3 Code.gs)
+      if (rawProofs.length <= 1) {
+        const one = rawProofs[0];
+        const send = {
+          ...payload,
+          date,
+          timestamp: `${date} ${time}`,
+          proofType: one ? `${isShared ? "shared_" : ""}${one.type || "link"}` : (isShared ? "shared_none" : (payload.proofType || "none")),
+          proofDataUrl: one?.dataUrl || payload.proofDataUrl || "",
+          proofUrl: one?.url || payload.proofUrl || "",
+          proofName: one?.name || payload.proofName || "",
+          sharedWithGroup: isShared
+        };
+        return applyOverlays(await callGAS("submitWorkLog", send));
+      }
+
+      // Multi-file path: try v3 uploadProofOnly per file in parallel, then store 1 clean Work_Logs row
+      const uploaded = [];
+      let v3Ok = true;
+      for (const item of rawProofs) {
+        if (item.url && !item.dataUrl) {
+          uploaded.push({ type: item.type || "link", url: item.url, viewUrl: item.viewUrl || item.url, name: item.name || "External Link" });
+          continue;
+        }
+        try {
+          const saved = await this.uploadFileToDrive(item);
+          if (saved.needsV3) { v3Ok = false; break; }
+          uploaded.push(saved);
+        } catch {
+          v3Ok = false;
+          break;
+        }
+      }
+
+      if (v3Ok) {
+        return applyOverlays(await callGAS("submitWorkLog", {
+          ...payload,
+          date,
+          timestamp: `${date} ${time}`,
+          proofType: `${isShared ? "shared_" : ""}multi`,
+          proofUrl: JSON.stringify(uploaded),
+          proofName: `${uploaded.length} files attached`,
+          proofs: uploaded,
+          sharedWithGroup: isShared
+        }));
+      }
+
+      // Fallback for deployed v2 Code.gs: upload all files via submitWorkLog so zero files are ever lost!
+      let lastDb = null;
+      for (let i = 0; i < rawProofs.length; i++) {
+        const item = rawProofs[i];
+        lastDb = await callGAS("submitWorkLog", {
+          ...payload,
+          workDone: i === 0 ? payload.workDone : `${payload.workDone} (Attachment ${i + 1}/${rawProofs.length})`,
+          date,
+          timestamp: `${date} ${time}`,
+          proofType: `${isShared ? "shared_" : ""}${item.type || "link"}`,
+          proofDataUrl: item.dataUrl || "",
+          proofUrl: item.url || "",
+          proofName: item.name || `Attachment ${i + 1}`,
+          sharedWithGroup: isShared
+        });
+      }
+      return applyOverlays(lastDb);
     }
+
     const db = readLocalDB();
+    const proofs = rawProofs.map(x => ({
+      type: x.type || "image",
+      url: x.dataUrl || x.url || "",
+      viewUrl: x.viewUrl || x.url || "",
+      name: x.name || "Attachment"
+    }));
+    const legacySingle = proofs.length === 1 ? proofs[0] : null;
     db.workLogs.unshift({
       id: uid("LOG"),
       studentId: payload.studentId,
@@ -481,9 +597,15 @@ export const API = {
       workDone: payload.workDone,
       learned: payload.learned,
       outcome: payload.outcome,
-      proofType: payload.proofType || "none",
-      proofUrl: payload.proofDataUrl || payload.proofUrl || "",
-      proofName: payload.proofName || "",
+      sharedWithGroup: isShared,
+      proofType: proofs.length > 1
+        ? `${isShared ? "shared_" : ""}multi`
+        : legacySingle
+          ? `${isShared ? "shared_" : ""}${legacySingle.type}`
+          : (isShared ? "shared_none" : (payload.proofType || "none")),
+      proofUrl: proofs.length > 1 ? JSON.stringify(proofs) : (legacySingle?.url || payload.proofDataUrl || payload.proofUrl || ""),
+      proofName: proofs.length > 1 ? `${proofs.length} files attached` : (legacySingle?.name || payload.proofName || ""),
+      proofs,
       reviewStatus: "Pending",
       mentorRemark: "",
       reviewedAt: ""

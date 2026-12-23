@@ -34,11 +34,22 @@ function safeFileSlug(str) {
   return String(str || "report").replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 48);
 }
 
-function renderProofBlock(log) {
-  const proofUrl = String(log.proofUrl ?? "");
-  if (!proofUrl) {
-    return `<div class="proof-empty">No proof file attached.</div>`;
+function parseProofItems(log) {
+  if (Array.isArray(log?.proofs) && log.proofs.length) return log.proofs;
+  const raw = String(log?.proofUrl ?? "").trim();
+  if (!raw) return [];
+  if (raw.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed.filter(x => x && x.url);
+    } catch {}
   }
+  return [{ type: String(log?.proofType || "link").replace(/^shared_/, ""), url: raw, viewUrl: log?.proofViewUrl || raw, name: log?.proofName || "Work Proof" }];
+}
+
+function renderSingleProof(item) {
+  const proofUrl = String(item.url ?? "");
+  if (!proofUrl) return "";
   const isBase64Img = proofUrl.startsWith("data:image");
   const isDirectImg = /\.(jpg|jpeg|png|webp|gif)(\?|$)/i.test(proofUrl);
   const drive = isDriveUrl(proofUrl);
@@ -46,19 +57,19 @@ function renderProofBlock(log) {
     ? proofUrl
     : drive
       ? getDriveThumbnailUrl(proofUrl, 1200)
-      : (log.proofType === "image" || isDirectImg ? proofUrl : "");
-  const viewHref = drive ? getDriveViewUrl(proofUrl) : proofUrl;
+      : (item.type === "image" || isDirectImg ? proofUrl : "");
+  const viewHref = drive ? getDriveViewUrl(proofUrl) : (item.viewUrl || proofUrl);
 
   if (imgSrc && !proofUrl.startsWith("data:application/pdf")) {
     return `
       <div class="proof-box">
         <div class="proof-caption">
-          <strong>Attached Proof:</strong> ${esc(log.proofName || "Work Proof Image")}
-          ${!isBase64Img ? ` · <a href="${esc(viewHref)}" target="_blank" rel="noopener">Open in Google Drive ↗</a>` : ""}
+          <strong>Proof:</strong> ${esc(item.name || "Work Proof Image")}
+          ${!isBase64Img ? ` · <a href="${esc(viewHref)}" target="_blank" rel="noopener">Open in Drive ↗</a>` : ""}
         </div>
-        <img src="${esc(imgSrc)}" alt="${esc(log.proofName || "Work proof")}" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" />
+        <img src="${esc(imgSrc)}" alt="${esc(item.name || "Work proof")}" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" />
         <div class="proof-fallback" style="display:none;">
-          Image preview unavailable offline/restricted. <a href="${esc(viewHref)}" target="_blank" rel="noopener">Open proof link ↗</a>
+          Preview unavailable offline. <a href="${esc(viewHref)}" target="_blank" rel="noopener">Open proof link ↗</a>
         </div>
       </div>`;
   }
@@ -66,10 +77,19 @@ function renderProofBlock(log) {
   return `
     <div class="proof-box">
       <div class="proof-caption">
-        <strong>Attached Proof Link:</strong>
-        <a href="${esc(viewHref)}" target="_blank" rel="noopener">${esc(log.proofName || viewHref)} ↗</a>
+        <strong>Proof Link:</strong>
+        <a href="${esc(viewHref)}" target="_blank" rel="noopener">${esc(item.name || viewHref)} ↗</a>
       </div>
     </div>`;
+}
+
+function renderProofBlock(log) {
+  const items = parseProofItems(log);
+  if (!items.length) return `<div class="proof-empty">No proof file attached.</div>`;
+  const sharedTag = String(log?.proofType || "").startsWith("shared_")
+    ? `<div style="margin-top:7px;"><span class="badge indigo">Shared Group Proof</span></div>`
+    : "";
+  return sharedTag + items.map(renderSingleProof).join("");
 }
 
 function buildReportDocument({ title, subtitle, filename, cfg, bodyHtml }) {

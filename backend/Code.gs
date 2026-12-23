@@ -83,6 +83,18 @@ function doPost(e) {
       case "submitWorkLog":
         handleSubmitWorkLog(p);
         break;
+      case "uploadProofOnly": {
+        const saved = saveProofToDrive(p.dataUrl, p.name || ("proof_" + Date.now() + ".jpg"));
+        return jsonOut({
+          ok: true,
+          file: {
+            type: saved.isImage ? "image" : "link",
+            url: saved.url,
+            viewUrl: saved.viewUrl,
+            name: p.name || "Proof"
+          }
+        });
+      }
       case "reviewWorkLog":
         handleReviewWorkLog(p);
         break;
@@ -366,15 +378,63 @@ function handleManualAttendance(p) {
 }
 
 function handleSubmitWorkLog(p) {
-  let finalProofUrl = p.proofUrl || "";
-  let finalProofViewUrl = p.proofUrl || "";
-  let finalProofType = p.proofType || "none";
+  const uploaded = [];
 
-  if (p.proofDataUrl && p.proofDataUrl.indexOf("base64,") > -1) {
+  // Multi-proof array support (v3)
+  if (Array.isArray(p.proofs) && p.proofs.length) {
+    p.proofs.forEach(item => {
+      if (item.dataUrl && item.dataUrl.indexOf("base64,") > -1) {
+        const saved = saveProofToDrive(item.dataUrl, item.name || ("proof_" + Date.now() + ".jpg"));
+        uploaded.push({
+          type: saved.isImage ? "image" : "link",
+          url: saved.url,
+          viewUrl: saved.viewUrl,
+          name: item.name || "Proof"
+        });
+      } else if (item.url) {
+        uploaded.push({
+          type: item.type || "link",
+          url: item.url,
+          viewUrl: item.viewUrl || item.url,
+          name: item.name || "External Proof Link"
+        });
+      }
+    });
+  } else if (p.proofDataUrl && p.proofDataUrl.indexOf("base64,") > -1) {
     const saved = saveProofToDrive(p.proofDataUrl, p.proofName || ("proof_" + Date.now() + ".jpg"));
-    finalProofUrl = saved.url;
-    finalProofViewUrl = saved.viewUrl;
-    finalProofType = saved.isImage ? "image" : "link";
+    uploaded.push({
+      type: saved.isImage ? "image" : "link",
+      url: saved.url,
+      viewUrl: saved.viewUrl,
+      name: p.proofName || "Proof"
+    });
+  } else if (p.proofUrl) {
+    uploaded.push({
+      type: p.proofType || "link",
+      url: p.proofUrl,
+      viewUrl: p.proofUrl,
+      name: p.proofName || "External Proof Link"
+    });
+  }
+
+  const isShared = Boolean(p.sharedWithGroup && p.groupId);
+  let finalProofType = "none";
+  let finalProofUrl = "";
+  let finalProofViewUrl = "";
+  let finalProofName = p.proofName || "";
+
+  if (uploaded.length === 1) {
+    finalProofType = (isShared ? "shared_" : "") + uploaded[0].type;
+    finalProofUrl = uploaded[0].url;
+    finalProofViewUrl = uploaded[0].viewUrl;
+    finalProofName = uploaded[0].name;
+  } else if (uploaded.length > 1) {
+    finalProofType = (isShared ? "shared_" : "") + "multi";
+    finalProofUrl = JSON.stringify(uploaded);
+    finalProofViewUrl = uploaded[0].viewUrl;
+    finalProofName = uploaded.length + " files attached";
+  } else if (isShared) {
+    finalProofType = "shared_none";
   }
 
   const sh = getOrCreateSheet(SHEETS.WORK_LOGS);
@@ -391,7 +451,7 @@ function handleSubmitWorkLog(p) {
     outcome: p.outcome,
     proofType: finalProofType,
     proofUrl: finalProofUrl,
-    proofName: p.proofName || "",
+    proofName: finalProofName,
     proofViewUrl: finalProofViewUrl,
     reviewStatus: "Pending",
     mentorRemark: "",
