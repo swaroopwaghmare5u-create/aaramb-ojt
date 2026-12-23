@@ -291,14 +291,17 @@ function buildBootstrapPayload() {
   const authMap = {};
   authRows.forEach(a => { authMap[String(a.studentId)] = a; });
 
-  const formStudents = readFormStudents().map(s => {
-    const a = authMap[s.id];
-    return {
-      ...s,
-      passwordHash: a ? String(a.passwordHash || "") : "",
-      salt: a ? String(a.salt || "") : ""
-    };
-  });
+  const deletedFormIds = safeJsonParse(PropertiesService.getScriptProperties().getProperty("DELETED_FORM_IDS") || "[]", []);
+  const formStudents = readFormStudents()
+    .filter(s => deletedFormIds.indexOf(s.id) === -1)
+    .map(s => {
+      const a = authMap[s.id];
+      return {
+        ...s,
+        passwordHash: a ? String(a.passwordHash || "") : "",
+        salt: a ? String(a.salt || "") : ""
+      };
+    });
   const manualStudents = readSheetObjects(SHEETS.STUDENTS_MANUAL).map(s => {
     const a = authMap[s.id];
     return {
@@ -583,10 +586,52 @@ function handleUpdateStudent(p) {
   });
 }
 
+function deleteRowsByCol(def, colIdxZeroBased, matchVal) {
+  const sh = getOrCreateSheet(def);
+  const rows = sh.getDataRange().getValues();
+  for (let i = rows.length - 1; i >= 1; i--) {
+    if (String(rows[i][colIdxZeroBased]) === String(matchVal)) {
+      sh.deleteRow(i + 1);
+    }
+  }
+}
+
 function handleDeleteStudent(p) {
-  const sh = getOrCreateSheet(SHEETS.STUDENTS_MANUAL);
-  const rowNum = findRowIndex(sh, 0, p.studentId);
-  if (rowNum > -1) sh.deleteRow(rowNum);
+  const sid = String(p.studentId || "");
+  if (!sid) throw new Error("Missing studentId");
+
+  // 1. Delete from Students_Manual
+  deleteRowsByCol(SHEETS.STUDENTS_MANUAL, 0, sid);
+  // 2. Delete login credentials from Student_Auth
+  deleteRowsByCol(SHEETS.STUDENT_AUTH, 0, sid);
+
+  // 3. If it was a Google Form student, remember it so it stays hidden
+  if (sid.indexOf("FORM_") === 0) {
+    const props = PropertiesService.getScriptProperties();
+    const list = safeJsonParse(props.getProperty("DELETED_FORM_IDS") || "[]", []);
+    if (list.indexOf(sid) === -1) {
+      list.push(sid);
+      props.setProperty("DELETED_FORM_IDS", JSON.stringify(list));
+    }
+  }
+
+  // 4. Remove student from all Groups
+  const grpSh = getOrCreateSheet(SHEETS.GROUPS);
+  const gRows = grpSh.getDataRange().getValues();
+  for (let i = 1; i < gRows.length; i++) {
+    const members = safeJsonParse(gRows[i][4], []);
+    const filtered = members.filter(id => String(id) !== sid);
+    if (filtered.length !== members.length) {
+      grpSh.getRange(i + 1, 5).setValue(JSON.stringify(filtered));
+    }
+  }
+
+  // 5. Wipe their attendance, work logs, and feedback (default: true)
+  if (p.wipeData !== false) {
+    deleteRowsByCol(SHEETS.ATTENDANCE, 1, sid);
+    deleteRowsByCol(SHEETS.WORK_LOGS, 1, sid);
+    deleteRowsByCol(SHEETS.FEEDBACK, 1, sid);
+  }
 }
 
 function handleSetStudentPassword(p) {

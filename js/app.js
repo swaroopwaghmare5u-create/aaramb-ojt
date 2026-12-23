@@ -1,7 +1,7 @@
-import { getConfig, saveConfig, isDriveUrl, getDriveThumbnailUrl, getDriveViewUrl, hasValidFormUrl } from "./config.js?v=11";
-import { ICONS } from "./icons.js?v=11";
-import { API, isLiveMode, resetLocalDemoDB, hashPassword, backendVersionInfo, parseProofs, isSharedGroupLog, nowTimeHHMM, readCachedDB } from "./api.js?v=11";
-import { openIndividualPdfReport, openGroupPdfReport, closePdfOverlay, isPdfOverlayOpen } from "./pdfReport.js?v=11";
+import { getConfig, saveConfig, isDriveUrl, getDriveThumbnailUrl, getDriveViewUrl, hasValidFormUrl } from "./config.js?v=12";
+import { ICONS } from "./icons.js?v=12";
+import { API, isLiveMode, resetLocalDemoDB, hashPassword, backendVersionInfo, parseProofs, isSharedGroupLog, nowTimeHHMM, readCachedDB } from "./api.js?v=12";
+import { openIndividualPdfReport, openGroupPdfReport, closePdfOverlay, isPdfOverlayOpen } from "./pdfReport.js?v=12";
 
 const SESSION_KEY = "ojt_session_v2";
 const THEME_KEY = "ojt_theme_v1";
@@ -1489,6 +1489,7 @@ function renderAdminStudentsTab(container) {
                     <button class="btn btn-sm btn-stu-att" data-stu-id="${esc(s.id)}" title="Manual Attendance">${ICONS.calendar}</button>
                     <button class="btn btn-sm btn-stu-pdf" data-stu-id="${esc(s.id)}" title="Download PDF Report with Proofs">${ICONS.fileText}</button>
                     <button class="btn btn-sm btn-primary btn-inspect-student" data-stu-id="${esc(s.id)}">View</button>
+                    <button class="btn btn-sm btn-rose btn-stu-del" data-stu-id="${esc(s.id)}" title="Delete Student & Account">${ICONS.trash}</button>
                   </div>
                 </td>
               </tr>`;
@@ -1511,6 +1512,7 @@ function renderAdminStudentsTab(container) {
   container.querySelectorAll(".btn-inspect-student").forEach(b => b.onclick = () => openStudentInspectorModal(b.dataset.stuId));
   container.querySelectorAll(".btn-stu-pdf").forEach(b => b.onclick = () => triggerIndividualPdf(b.dataset.stuId));
   container.querySelectorAll(".btn-stu-att").forEach(b => b.onclick = () => openManualAttendanceModal(b.dataset.stuId));
+  container.querySelectorAll(".btn-stu-del").forEach(b => b.onclick = () => openDeleteStudentModal(getStudentById(b.dataset.stuId)));
 
   container.querySelector("#btn-export-students").onclick = () => {
     downloadCSV(`OJT_Students_${todayStr()}.csv`, state.db.students.map(s => ({
@@ -2544,9 +2546,10 @@ function openStudentInspectorModal(studentId, backToGroup = false) {
         </div>
       </div>
       <div class="row">
-        <button class="btn btn-sm btn-emerald" id="btn-stu-pdf-dl">${ICONS.fileText} Download PDF w/ Proofs</button>
+        <button class="btn btn-sm btn-emerald" id="btn-stu-pdf-dl">${ICONS.fileText} PDF</button>
         <button class="btn btn-sm" id="btn-stu-edit">${ICONS.edit} Edit</button>
-        <button class="btn btn-sm" id="btn-stu-att-add">${ICONS.calendar} Log Attendance</button>
+        <button class="btn btn-sm" id="btn-stu-att-add">${ICONS.calendar} Attend</button>
+        <button class="btn btn-sm btn-rose" id="btn-stu-del-insp" title="Delete Student & Account">${ICONS.trash}</button>
         ${backToGroup ? `<button class="btn btn-sm" id="btn-back-group">← Group</button>` : ""}
         <button class="btn btn-sm btn-ghost modal-close">${ICONS.x}</button>
       </div>
@@ -2581,10 +2584,49 @@ function openStudentInspectorModal(studentId, backToGroup = false) {
   panel.querySelector("#btn-stu-pdf-dl").onclick = () => triggerIndividualPdf(stu.id);
   panel.querySelector("#btn-stu-edit").onclick = () => openAddStudentModal(stu);
   panel.querySelector("#btn-stu-att-add").onclick = () => openManualAttendanceModal(stu.id);
+  panel.querySelector("#btn-stu-del-insp").onclick = () => openDeleteStudentModal(stu);
   const backBtn = panel.querySelector("#btn-back-group");
   if (backBtn) backBtn.onclick = () => openGroupInspectorModal();
   attachProofLightbox(panel);
   attachReviewHandlers(panel, () => openStudentInspectorModal(stu.id, backToGroup));
+}
+
+function openDeleteStudentModal(stu) {
+  if (!stu) return;
+  const panel = openModal(`
+    <div class="row-between" style="margin-bottom:10px;">
+      <h3 style="margin:0; color:var(--rose);">Delete Student & Account?</h3>
+      <button class="btn btn-sm btn-ghost modal-close">${ICONS.x}</button>
+    </div>
+    <p style="margin:0 0 12px; font-size:13.5px; color:var(--text-muted);">
+      This permanently removes <strong>${esc(stu.name)}</strong> (${esc(stu.email || stu.phone || stu.id)}), deletes their login account, and removes them from all groups.
+    </p>
+    <label class="row" style="cursor:pointer; font-size:13px; margin-bottom:16px;">
+      <input type="checkbox" id="del-wipe-data" checked style="width:18px; height:18px; accent-color:var(--rose);" />
+      <span>Also delete their attendance, work logs & feedback</span>
+    </label>
+    <div class="row" style="justify-content:flex-end; gap:8px;">
+      <button type="button" class="btn btn-sm modal-close">Cancel</button>
+      <button type="button" class="btn btn-sm btn-rose" id="confirm-del-stu">${ICONS.trash} Delete Account</button>
+    </div>
+  `);
+  panel.querySelector("#confirm-del-stu").onclick = async () => {
+    const wipeData = Boolean(panel.querySelector("#del-wipe-data").checked);
+    const btn = panel.querySelector("#confirm-del-stu");
+    try {
+      btn.disabled = true;
+      btn.textContent = "Deleting...";
+      state.db = await API.deleteStudent(stu.id, wipeData, stu);
+      closeModal();
+      toast(`Deleted ${stu.name}'s account`, "success");
+      notifyIfV1Fallback();
+      render();
+    } catch (err) {
+      toast(err.message || "Could not delete student", "error");
+      btn.disabled = false;
+      btn.innerHTML = `${ICONS.trash} Delete Account`;
+    }
+  };
 }
 
 function openAddStudentModal(editStudent = null) {
@@ -2620,13 +2662,7 @@ function openAddStudentModal(editStudent = null) {
 
   const delBtn = panel.querySelector("#btn-del-stu");
   if (delBtn) {
-    delBtn.onclick = async () => {
-      state.db = await API.deleteStudent(editStudent.id);
-      closeModal();
-      toast("Student removed", "info");
-      notifyIfV1Fallback();
-      render();
-    };
+    delBtn.onclick = () => openDeleteStudentModal(editStudent);
   }
 
   panel.querySelector("#add-stu-form").onsubmit = async e => {

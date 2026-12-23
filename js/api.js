@@ -799,12 +799,50 @@ export const API = {
     });
   },
 
-  async deleteStudent(studentId) {
-    return callV2WithFallback("deleteStudent", { studentId }, () => {
+  async deleteStudent(studentId, wipeData = true, studentObj = null) {
+    const clearLocal = () => {
       const ex = readExtras();
-      if (!ex.deletedStudentIds.includes(studentId)) ex.deletedStudentIds.push(studentId);
+      const sid = String(studentId);
+      if (!ex.deletedStudentIds.includes(sid)) ex.deletedStudentIds.push(sid);
+      delete ex.authByKey[`id:${sid}`];
+      if (studentObj?.email) delete ex.authByKey[`em:${String(studentObj.email).trim().toLowerCase()}`];
+      if (studentObj?.phone) delete ex.authByKey[`ph:${String(studentObj.phone).replace(/\D/g, "")}`];
       writeExtras(ex);
-    });
+      // Also scrub local cache so refresh is instant & clean
+      const c = readCachedDB();
+      if (c) {
+        c.students = (c.students || []).filter(s => s.id !== sid);
+        c.groups = (c.groups || []).map(g => ({ ...g, memberIds: (g.memberIds || []).filter(id => id !== sid) }));
+        if (wipeData) {
+          c.attendance = (c.attendance || []).filter(a => a.studentId !== sid);
+          c.workLogs = (c.workLogs || []).filter(l => l.studentId !== sid);
+          c.feedbacks = (c.feedbacks || []).filter(f => f.studentId !== sid);
+        }
+        saveCachedDB(c);
+      }
+    };
+    clearLocal();
+    if (isLiveMode()) {
+      try {
+        const db = applyOverlays(await callGAS("deleteStudent", { studentId, wipeData }));
+        saveCachedDB(db);
+        return db;
+      } catch (err) {
+        if (!isUnknownActionError(err)) throw err;
+        backendVersionInfo.v2Supported = false;
+        return applyOverlays(await callGAS("bootstrap"));
+      }
+    }
+    const db = readLocalDB();
+    db.students = db.students.filter(s => s.id !== studentId);
+    db.groups = db.groups.map(g => ({ ...g, memberIds: (g.memberIds || []).filter(id => id !== studentId) }));
+    if (wipeData) {
+      db.attendance = db.attendance.filter(a => a.studentId !== studentId);
+      db.workLogs = db.workLogs.filter(l => l.studentId !== studentId);
+      db.feedbacks = db.feedbacks.filter(f => f.studentId !== studentId);
+    }
+    writeLocalDB(db);
+    return applyOverlays(db);
   },
 
   async setStudentPassword(student, newPassword) {
