@@ -1,7 +1,7 @@
-import { getConfig, saveConfig, isDriveUrl, getDriveThumbnailUrl, getDriveViewUrl, hasValidFormUrl } from "./config.js?v=9";
-import { ICONS } from "./icons.js?v=9";
-import { API, isLiveMode, resetLocalDemoDB, hashPassword, backendVersionInfo, parseProofs, isSharedGroupLog, nowTimeHHMM } from "./api.js?v=9";
-import { openIndividualPdfReport, openGroupPdfReport } from "./pdfReport.js?v=9";
+import { getConfig, saveConfig, isDriveUrl, getDriveThumbnailUrl, getDriveViewUrl, hasValidFormUrl } from "./config.js?v=10";
+import { ICONS } from "./icons.js?v=10";
+import { API, isLiveMode, resetLocalDemoDB, hashPassword, backendVersionInfo, parseProofs, isSharedGroupLog, nowTimeHHMM } from "./api.js?v=10";
+import { openIndividualPdfReport, openGroupPdfReport } from "./pdfReport.js?v=10";
 
 const SESSION_KEY = "ojt_session_v2";
 const THEME_KEY = "ojt_theme_v1";
@@ -289,6 +289,16 @@ function renderTopbar() {
   const theme = getTheme();
   const el = document.getElementById("topbar");
   const curStudent = state.session?.role === "student" ? getStudentById(state.session.studentId) : null;
+  const key = `${cfg.appName}|${cfg.orgName}|${showForm}|${state.session?.role || "none"}|${curStudent?.name || ""}`;
+
+  // Avoid wiping DOM & flashing logo on every tab switch
+  if (el.dataset.renderKey === key && el.querySelector("#btn-theme")) {
+    const tBtn = el.querySelector("#btn-theme");
+    tBtn.title = `Switch to ${theme === "light" ? "Dark" : "Light"} Mode`;
+    tBtn.innerHTML = theme === "light" ? ICONS.moon : ICONS.sun;
+    return;
+  }
+  el.dataset.renderKey = key;
 
   el.innerHTML = `
     <div class="brand">
@@ -336,12 +346,13 @@ function renderTopbar() {
   }
 }
 
-/* ---------------- Mobile Bottom Navigation ---------------- */
+/* ---------------- Mobile/Desktop Floating Glass Dock (no flicker/bounce on tab switch!) ---------------- */
 function renderBottomNav() {
   const nav = document.getElementById("bottom-nav");
   if (!nav) return;
   if (!state.session) {
     nav.innerHTML = "";
+    nav.dataset.renderKey = "";
     nav.style.display = "none";
     document.body.classList.remove("has-bottom-nav");
     return;
@@ -351,39 +362,63 @@ function renderBottomNav() {
   document.body.classList.add("has-bottom-nav");
 
   if (state.session.role === "student") {
-    const items = [
-      ["tasks", ICONS.clipboard, "Home"],
-      ["worklog", ICONS.upload, "Work Log"],
-      ["history", ICONS.clock, "History"]
-    ];
-    nav.innerHTML = items.map(([key, icon, label]) => `
-      <button class="fdock-item ${state.studentTab === key ? "active" : ""}" data-bnav-s="${key}" title="${label}">
-        <span class="fdock-icon">${icon}</span>
-        <span class="fdock-label">${label}</span>
-      </button>`).join("");
+    const key = "student";
+    if (nav.dataset.renderKey !== key) {
+      nav.dataset.renderKey = key;
+      const items = [
+        ["tasks", ICONS.clipboard, "Home"],
+        ["worklog", ICONS.upload, "Work Log"],
+        ["history", ICONS.clock, "History"]
+      ];
+      nav.innerHTML = items.map(([k, icon, label]) => `
+        <button class="fdock-item" data-bnav-s="${k}" title="${label}">
+          <span class="fdock-icon">${icon}</span>
+          <span class="fdock-label">${label}</span>
+        </button>`).join("");
+      nav.querySelectorAll("[data-bnav-s]").forEach(b => {
+        b.onclick = () => {
+          if (state.studentTab === b.dataset.bnavS) return;
+          state.studentTab = b.dataset.bnavS;
+          render();
+          window.scrollTo(0, 0);
+        };
+      });
+    }
     nav.querySelectorAll("[data-bnav-s]").forEach(b => {
-      b.onclick = () => { state.studentTab = b.dataset.bnavS; render(); window.scrollTo({ top: 0, behavior: "smooth" }); };
+      b.classList.toggle("active", state.studentTab === b.dataset.bnavS);
     });
     return;
   }
 
   const flaggedCount = state.db.feedbacks.filter(f => f.needsHelp).length;
   const pendingProofs = state.db.workLogs.filter(l => (l.reviewStatus || "Pending") === "Pending").length;
-  const items = [
-    ["groups", ICONS.layers, "Groups", 0],
-    ["students", ICONS.users, "Students", 0],
-    ["proofs", ICONS.checkCircle, "Proofs", pendingProofs],
-    ["feedback", ICONS.message, "Feedback", flaggedCount],
-    ["notices", ICONS.bell, "Notices", 0],
-    ["settings", ICONS.settings, "Settings", 0]
-  ];
-  nav.innerHTML = items.map(([key, icon, label, badge]) => `
-    <button class="fdock-item ${state.adminTab === key ? "active" : ""}" data-bnav-a="${key}" title="${label}">
-      <span class="fdock-icon">${icon}${badge ? `<i class="fdock-dot">${badge > 9 ? "9+" : badge}</i>` : ""}</span>
-      <span class="fdock-label">${label}</span>
-    </button>`).join("");
+  const key = `admin|${pendingProofs}|${flaggedCount}`;
+  if (nav.dataset.renderKey !== key) {
+    nav.dataset.renderKey = key;
+    const items = [
+      ["groups", ICONS.layers, "Groups", 0],
+      ["students", ICONS.users, "Students", 0],
+      ["proofs", ICONS.checkCircle, "Proofs", pendingProofs],
+      ["feedback", ICONS.message, "Feedback", flaggedCount],
+      ["notices", ICONS.bell, "Notices", 0],
+      ["settings", ICONS.settings, "Settings", 0]
+    ];
+    nav.innerHTML = items.map(([k, icon, label, badge]) => `
+      <button class="fdock-item" data-bnav-a="${k}" title="${label}">
+        <span class="fdock-icon">${icon}${badge ? `<i class="fdock-dot">${badge > 9 ? "9+" : badge}</i>` : ""}</span>
+        <span class="fdock-label">${label}</span>
+      </button>`).join("");
+    nav.querySelectorAll("[data-bnav-a]").forEach(b => {
+      b.onclick = () => {
+        if (state.adminTab === b.dataset.bnavA) return;
+        state.adminTab = b.dataset.bnavA;
+        render();
+        window.scrollTo(0, 0);
+      };
+    });
+  }
   nav.querySelectorAll("[data-bnav-a]").forEach(b => {
-    b.onclick = () => { state.adminTab = b.dataset.bnavA; render(); window.scrollTo({ top: 0, behavior: "smooth" }); };
+    b.classList.toggle("active", state.adminTab === b.dataset.bnavA);
   });
 }
 
@@ -696,6 +731,7 @@ function renderStudentPortal(root) {
   const pct = Math.min(100, Math.round((totalMins / targetMins) * 100));
   const myGroups = getStudentGroups(student.id);
   const isHomeTab = state.studentTab === "tasks";
+  const notices = (state.db.notices || []).slice(0, 2);
   const myGroupIds = new Set(myGroups.map(g => g.id));
   const myLogsToday = state.db.workLogs.filter(l =>
     (l.studentId === student.id || (isSharedGroupLog(l) && myGroupIds.has(l.groupId))) && l.date === todayStr()
@@ -843,10 +879,11 @@ function renderStudentTasksTab(container, student, myGroups) {
 
   if (!myGroups.length) {
     container.innerHTML = `
-      <div class="empty-state">
-        <h3>Not Assigned to a Group Yet</h3>
-        <p>Your NGO Coordinator will add you to an OJT work group soon. Meanwhile, you can still log your individual daily work & proofs.</p>
-        <button class="btn btn-primary" style="margin-top:10px;" id="go-log-work">${ICONS.upload} Log Individual Work</button>
+      <div class="empty-state modern-empty">
+        <div class="empty-glyph">${ICONS.layers}</div>
+        <h3>No group assigned yet</h3>
+        <p>You'll see group tasks here once added. You can still log your daily work & proofs.</p>
+        <button class="btn btn-primary btn-pill" style="margin-top:8px;" id="go-log-work">${ICONS.upload} Log Work & Proof</button>
       </div>`;
     container.querySelector("#go-log-work").onclick = () => { state.studentTab = "worklog"; render(); };
     return;
@@ -906,14 +943,22 @@ function renderStudentTasksTab(container, student, myGroups) {
   `;
 
   container.querySelectorAll(".task-status-select").forEach(sel => {
-    sel.onchange = async () => {
-      try {
-        state.db = await API.updateTaskStatus(sel.dataset.taskId, sel.value);
-        toast(`Task marked as ${sel.value}`, "success");
-        render();
-      } catch (err) {
-        toast(err.message, "error");
-      }
+    sel.onchange = () => {
+      const taskId = sel.dataset.taskId;
+      const newStatus = sel.value;
+      const task = state.db.tasks.find(t => t.id === taskId);
+      const prevStatus = task?.status;
+      if (task) task.status = newStatus;
+      toast(`Task marked as ${newStatus}`, "success");
+      render();
+
+      API.updateTaskStatus(taskId, newStatus)
+        .then(freshDb => { state.db = freshDb; render(); })
+        .catch(err => {
+          if (task && prevStatus) task.status = prevStatus;
+          toast(err.message || "Could not update task", "error");
+          render();
+        });
     };
   });
 
