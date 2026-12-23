@@ -9,14 +9,18 @@ export const DEFAULT_CONFIG = {
   adminPin: "2026",
   // Live Google Apps Script Web App URL (Google Sheets + Google Drive OJT_Work_Proofs storage)
   gasWebAppUrl: "https://script.google.com/macros/s/AKfycby958aUthky4EKASlefPe4J7xdFpkaNedH7EztYTLEQ1LsRJyY8MneRqZfbRQJYYT2eaQ/exec",
-  // Paste your OJT Registration Google Form URL here:
-  registrationFormUrl: "https://docs.google.com/forms/d/e/REPLACE_WITH_YOUR_FORM_ID/viewform",
+  // Real OJT Registration Google Form URL
+  registrationFormUrl: "https://forms.gle/81QvCDd9vnLDGFPu9",
   // Proof image compression settings (keeps uploads < 150KB for instant speed)
   maxImageWidth: 1024,
   imageQuality: 0.72
 };
 
-const CONFIG_KEY = "ojt_app_config_v2";
+const CONFIG_KEY = "ojt_app_config_v3";
+
+export function hasValidFormUrl(url) {
+  return Boolean(url && /^https?:\/\//i.test(url.trim()) && !/REPLACE_WITH/i.test(url));
+}
 
 export function getConfig() {
   try {
@@ -24,6 +28,9 @@ export function getConfig() {
     const merged = { ...DEFAULT_CONFIG, ...saved };
     if (!merged.adminPin || merged.adminPin === "1234") {
       merged.adminPin = DEFAULT_CONFIG.adminPin;
+    }
+    if (/REPLACE_WITH/i.test(merged.registrationFormUrl || "")) {
+      merged.registrationFormUrl = "";
     }
     return merged;
   } catch {

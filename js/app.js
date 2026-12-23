@@ -1,7 +1,7 @@
-import { getConfig, saveConfig, isDriveUrl, getDriveThumbnailUrl, getDriveViewUrl } from "./config.js?v=5";
-import { ICONS } from "./icons.js?v=5";
-import { API, isLiveMode, resetLocalDemoDB, hashPassword, backendVersionInfo } from "./api.js?v=5";
-import { openIndividualPdfReport, openGroupPdfReport } from "./pdfReport.js?v=5";
+import { getConfig, saveConfig, isDriveUrl, getDriveThumbnailUrl, getDriveViewUrl, hasValidFormUrl } from "./config.js?v=7";
+import { ICONS } from "./icons.js?v=7";
+import { API, isLiveMode, resetLocalDemoDB, hashPassword, backendVersionInfo } from "./api.js?v=7";
+import { openIndividualPdfReport, openGroupPdfReport } from "./pdfReport.js?v=7";
 
 const SESSION_KEY = "ojt_session_v2";
 const THEME_KEY = "ojt_theme_v1";
@@ -256,7 +256,7 @@ async function syncData(silent = false) {
     }
     state.loading = false;
     render();
-    if (!silent) toast(isLiveMode() ? "Synced with Google Sheets & Drive" : "Loaded local workspace", "success");
+    if (!silent) toast("Data refreshed", "success");
   } catch (err) {
     state.loading = false;
     toast(err.message || "Failed to sync data", "error");
@@ -276,7 +276,7 @@ async function checkDriveStatus(showToast = false) {
 /* ---------------- Topbar ---------------- */
 function renderTopbar() {
   const cfg = getConfig();
-  const live = isLiveMode();
+  const showForm = hasValidFormUrl(cfg.registrationFormUrl);
   const theme = getTheme();
   const el = document.getElementById("topbar");
   const curStudent = state.session?.role === "student" ? getStudentById(state.session.studentId) : null;
@@ -286,30 +286,28 @@ function renderTopbar() {
       <div class="brand-mark"><img src="./assets/logo.svg" alt="${esc(cfg.appName)} logo" /></div>
       <div class="brand-meta">
         <h1>${esc(cfg.appName)}</h1>
-        <span>
-          <i class="status-dot ${live ? "" : "demo"}"></i>
-          ${live ? "Live Google Drive + Sheet" : "Demo Mode (Local)"} · ${esc(cfg.orgName)}
-        </span>
+        <span>${esc(cfg.orgName)}</span>
       </div>
     </div>
 
     <div class="topbar-actions">
-      <a class="btn btn-sm" href="${esc(cfg.registrationFormUrl)}" target="_blank" rel="noopener">
-        ${ICONS.external} <span>OJT Form</span>
-      </a>
+      ${showForm ? `
+        <a class="btn btn-sm topbar-form-btn" href="${esc(cfg.registrationFormUrl)}" target="_blank" rel="noopener">
+          ${ICONS.external} <span>OJT Form</span>
+        </a>` : ""}
       <button class="btn btn-sm btn-icon" id="btn-theme" title="Switch to ${theme === "light" ? "Dark" : "Light"} Mode" aria-label="Toggle theme">
         ${theme === "light" ? ICONS.moon : ICONS.sun}
       </button>
-      <button class="btn btn-sm btn-icon" id="btn-sync" title="Sync latest Google Form, Sheet & Drive data">
+      <button class="btn btn-sm btn-icon" id="btn-sync" title="Refresh data" aria-label="Refresh">
         ${ICONS.refresh}
       </button>
       ${state.session ? `
-        <span class="badge ${state.session.role === "admin" ? "badge-accent" : "badge-emerald"}">
+        <span class="badge topbar-role-pill ${state.session.role === "admin" ? "badge-accent" : "badge-emerald"}">
           ${state.session.role === "admin" ? ICONS.shield : ICONS.user}
           ${state.session.role === "admin" ? "Admin" : esc(curStudent?.name || "Student")}
         </span>
-        <button class="btn btn-sm btn-ghost" id="btn-signout" title="Sign Out">
-          ${ICONS.logout} <span>Logout</span>
+        <button class="btn btn-sm btn-icon btn-ghost" id="btn-signout" title="Sign Out" aria-label="Logout">
+          ${ICONS.logout}
         </button>
       ` : ""}
     </div>
@@ -329,9 +327,60 @@ function renderTopbar() {
   }
 }
 
+/* ---------------- Mobile Bottom Navigation ---------------- */
+function renderBottomNav() {
+  const nav = document.getElementById("bottom-nav");
+  if (!nav) return;
+  if (!state.session) {
+    nav.innerHTML = "";
+    nav.style.display = "none";
+    document.body.classList.remove("has-bottom-nav");
+    return;
+  }
+
+  nav.style.display = "";
+  document.body.classList.add("has-bottom-nav");
+
+  if (state.session.role === "student") {
+    const items = [
+      ["tasks", ICONS.clipboard, "Tasks"],
+      ["worklog", ICONS.upload, "Work Log"],
+      ["history", ICONS.clock, "History"]
+    ];
+    nav.innerHTML = items.map(([key, icon, label]) => `
+      <button class="bnav-btn ${state.studentTab === key ? "active" : ""}" data-bnav-s="${key}">
+        ${icon}<span>${label}</span>
+      </button>`).join("");
+    nav.querySelectorAll("[data-bnav-s]").forEach(b => {
+      b.onclick = () => { state.studentTab = b.dataset.bnavS; render(); window.scrollTo({ top: 0, behavior: "smooth" }); };
+    });
+    return;
+  }
+
+  const flaggedCount = state.db.feedbacks.filter(f => f.needsHelp).length;
+  const pendingProofs = state.db.workLogs.filter(l => (l.reviewStatus || "Pending") === "Pending").length;
+  const items = [
+    ["groups", ICONS.layers, "Groups", 0],
+    ["students", ICONS.users, "Students", 0],
+    ["proofs", ICONS.checkCircle, "Proofs", pendingProofs],
+    ["feedback", ICONS.message, "Feedback", flaggedCount],
+    ["notices", ICONS.bell, "Notices", 0],
+    ["settings", ICONS.settings, "Settings", 0]
+  ];
+  nav.innerHTML = items.map(([key, icon, label, badge]) => `
+    <button class="bnav-btn ${state.adminTab === key ? "active" : ""}" data-bnav-a="${key}">
+      <span class="bnav-icon">${icon}${badge ? `<i class="bnav-dot">${badge > 9 ? "9+" : badge}</i>` : ""}</span>
+      <span>${label}</span>
+    </button>`).join("");
+  nav.querySelectorAll("[data-bnav-a]").forEach(b => {
+    b.onclick = () => { state.adminTab = b.dataset.bnavA; render(); window.scrollTo({ top: 0, behavior: "smooth" }); };
+  });
+}
+
 /* ---------------- Main Render Dispatcher ---------------- */
 function render() {
   renderTopbar();
+  renderBottomNav();
   const root = document.getElementById("app-root");
   if (!state.session) {
     renderAuthScreen(root);
@@ -380,35 +429,34 @@ function renderAuthScreen(root) {
         <div class="auth-hero">
           <div>
             <img src="./assets/logo.svg" alt="${esc(cfg.appName)} logo" class="auth-logo" />
-            <span class="badge ${live ? "badge-emerald" : "badge-amber"}" style="margin-bottom:14px;">
-              <i class="status-dot ${live ? "" : "demo"}"></i>
-              ${live ? "Google Drive Proof Storage Connected" : "Local Demo Mode"}
+            <span class="badge badge-accent" style="margin-bottom:12px;">
+              ${ICONS.sparkles} Official OJT Portal
             </span>
             <h2 style="margin:0; font-size:28px; letter-spacing:-0.03em; line-height:1.15;">
               ${esc(cfg.appName)}
             </h2>
-            <p style="margin:10px 0 0; color:var(--text-muted); font-size:14px;">
-              ${esc(cfg.orgName)} — On-the-Job Training attendance, daily work proofs, group task command, mentor feedback, and PDF records synced with your Google Drive.
+            <p style="margin:8px 0 0; color:var(--text-muted); font-size:14px;">
+              ${esc(cfg.orgName)} — simple daily attendance, work proof uploads, group tasks, mentor feedback, and PDF progress reports.
             </p>
 
             <div class="auth-feature-list">
-              <div class="auth-feature"><span>${ICONS.clock}</span> 1-Tap Check-In / Check-Out with live ${cfg.targetHours}h progress tracking</div>
-              <div class="auth-feature"><span>${ICONS.hardDrive}</span> Auto-compressed photo proofs saved straight to Google Drive</div>
-              <div class="auth-feature"><span>${ICONS.layers}</span> Group tasks, daily reflections & mentor review remarks</div>
-              <div class="auth-feature"><span>${ICONS.fileText}</span> One-click Individual & Group PDF reports with attached proofs</div>
+              <div class="auth-feature"><span>${ICONS.clock}</span> 1-Tap Check-In & Check-Out with ${cfg.targetHours}h progress</div>
+              <div class="auth-feature"><span>${ICONS.image}</span> Quick photo & link proof uploads from your phone</div>
+              <div class="auth-feature"><span>${ICONS.layers}</span> Group tasks, daily reflections & mentor remarks</div>
+              <div class="auth-feature"><span>${ICONS.fileText}</span> Individual & Group PDF reports with proofs</div>
             </div>
           </div>
 
-          <div style="margin-top:26px; padding-top:16px; border-top:1px solid var(--border); font-size:12px; color:var(--text-dim);">
-            Registered students: <strong>${state.db.students.length}</strong> · Active groups: <strong>${state.db.groups.length}</strong> · Proofs stored: <strong>${state.db.workLogs.length}</strong>
+          <div class="auth-stats-bar">
+            Registered students: <strong>${state.db.students.length}</strong> · Groups: <strong>${state.db.groups.length}</strong> · Proofs: <strong>${state.db.workLogs.length}</strong>
           </div>
         </div>
 
         <div class="auth-card">
           <div class="auth-tabs" role="tablist">
-            <button class="auth-tab ${state.authTab === "student" ? "active" : ""}" data-auth-tab="student">Student Login</button>
-            <button class="auth-tab ${state.authTab === "signup" ? "active" : ""}" data-auth-tab="signup">Create Account</button>
-            <button class="auth-tab ${state.authTab === "admin" ? "active" : ""}" data-auth-tab="admin">Admin Login</button>
+            <button class="auth-tab ${state.authTab === "student" ? "active" : ""}" data-auth-tab="student">Student</button>
+            <button class="auth-tab ${state.authTab === "signup" ? "active" : ""}" data-auth-tab="signup">Sign Up</button>
+            <button class="auth-tab ${state.authTab === "admin" ? "active" : ""}" data-auth-tab="admin">Admin</button>
           </div>
           <div id="auth-form-area"></div>
         </div>
@@ -475,12 +523,12 @@ function renderAuthScreen(root) {
         </div>
         <div class="field">
           <label>Password</label>
-          <input type="password" id="sl-pass" placeholder="Leave blank if first-time Google Form login" />
+          <input type="password" id="sl-pass" placeholder="Enter your password (blank if first time)" />
         </div>
         <button type="submit" class="btn btn-primary btn-lg">${ICONS.login} Sign In as Student</button>
         <div class="row-between" style="font-size:12.5px; color:var(--text-muted);">
-          <span>New here? <button type="button" class="btn btn-ghost btn-sm" id="goto-signup" style="padding:2px 6px; color:#a5b4fc;">Create Account</button></span>
-          <a href="${esc(cfg.registrationFormUrl)}" target="_blank" rel="noopener" style="color:var(--text-muted); text-decoration:none;">Google Form ↗</a>
+          <span>New here? <button type="button" class="btn btn-ghost btn-sm" id="goto-signup" style="padding:2px 6px; color:var(--accent);">Create Account</button></span>
+          ${hasValidFormUrl(cfg.registrationFormUrl) ? `<a href="${esc(cfg.registrationFormUrl)}" target="_blank" rel="noopener" style="color:var(--text-muted); text-decoration:none;">Registration Form ↗</a>` : ""}
         </div>
         ${!live && state.db.students.length ? `
           <div style="margin-top:4px; padding:10px 12px; border-radius:10px; background:#07070b; border:1px solid var(--border); font-size:11.5px; color:var(--text-dim);">
@@ -1060,15 +1108,15 @@ function renderAdminPortal(root) {
       </div>
     </section>
 
-    <nav class="tabs">
+    <nav class="tabs admin-tabs">
       <button class="tab-btn ${state.adminTab === "groups" ? "active" : ""}" data-atab="groups">
-        ${ICONS.layers} Groups & Work
+        ${ICONS.layers} Groups
       </button>
       <button class="tab-btn ${state.adminTab === "students" ? "active" : ""}" data-atab="students">
-        ${ICONS.users} Students & Attendance
+        ${ICONS.users} Students
       </button>
       <button class="tab-btn ${state.adminTab === "proofs" ? "active" : ""}" data-atab="proofs">
-        ${ICONS.checkCircle} Work Proofs ${pendingProofs ? `<span class="badge badge-amber" style="padding:1px 7px;">${pendingProofs}</span>` : ""}
+        ${ICONS.checkCircle} Proofs ${pendingProofs ? `<span class="badge badge-amber" style="padding:1px 7px;">${pendingProofs}</span>` : ""}
       </button>
       <button class="tab-btn ${state.adminTab === "feedback" ? "active" : ""}" data-atab="feedback">
         ${ICONS.message} Feedback ${flaggedCount ? `<span class="badge badge-rose" style="padding:1px 7px;">${flaggedCount}</span>` : ""}
@@ -1077,7 +1125,7 @@ function renderAdminPortal(root) {
         ${ICONS.bell} Notices
       </button>
       <button class="tab-btn ${state.adminTab === "settings" ? "active" : ""}" data-atab="settings">
-        ${ICONS.hardDrive} Drive & Settings
+        ${ICONS.settings} Settings
       </button>
     </nav>
 
@@ -1256,7 +1304,7 @@ function renderAdminStudentsTab(container) {
             const logCnt = state.db.workLogs.filter(l => l.studentId === s.id).length;
             return `
               <tr>
-                <td>
+                <td data-label="Student">
                   <div class="row" style="flex-wrap:nowrap;">
                     <div class="avatar">${esc(initials(s.name))}</div>
                     <div>
@@ -1265,26 +1313,26 @@ function renderAdminStudentsTab(container) {
                     </div>
                   </div>
                 </td>
-                <td>
+                <td data-label="Stream">
                   <div>${esc(s.stream || "—")}</div>
                   <div style="font-size:11.5px; color:var(--text-dim);">${esc(s.area || s.college || "")}</div>
                 </td>
-                <td>
+                <td data-label="Group">
                   ${grps.length ? grps.map(g => `<span class="badge badge-accent" style="margin:2px;">${esc(g.name)}</span>`).join("") : `<span style="color:var(--text-dim);">Unassigned</span>`}
                 </td>
-                <td>
+                <td data-label="Today">
                   ${tRec?.status === "Active"
                     ? `<span class="badge badge-emerald"><span class="pulse-dot"></span> In ${esc(tRec.checkIn)}</span>`
                     : tRec?.status === "Completed"
                     ? `<span class="badge badge-accent">Done (${formatHours(tRec.durationMins)})</span>`
                     : `<span class="badge badge-neutral">Absent</span>`}
                 </td>
-                <td style="min-width:125px;">
+                <td data-label="Hours" style="min-width:125px;">
                   <div style="font-size:12px; margin-bottom:4px;"><strong>${formatHours(mins)}</strong> (${pct}%)</div>
                   <div class="progress-track"><div class="progress-fill" style="width:${pct}%;"></div></div>
                 </td>
-                <td><strong>${logCnt}</strong></td>
-                <td>
+                <td data-label="Proofs"><strong>${logCnt}</strong></td>
+                <td class="td-actions">
                   <div class="row" style="flex-wrap:nowrap; gap:6px;">
                     <button class="btn btn-sm btn-stu-att" data-stu-id="${esc(s.id)}" title="Manual Attendance">${ICONS.calendar}</button>
                     <button class="btn btn-sm btn-stu-pdf" data-stu-id="${esc(s.id)}" title="Download PDF Report with Proofs">${ICONS.fileText}</button>
